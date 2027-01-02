@@ -116,6 +116,21 @@ export function Tabs<T extends string>({
             onClick={() => onChange(option.value)}
           >
             {option.label}
+            {option.count !== undefined && option.count > 0 && (
+              <span
+                className="badge badge-accent"
+                style={{
+                  marginLeft: '0.4rem',
+                  fontSize: '0.72rem',
+                  lineHeight: 1.2,
+                  padding: '0.1rem 0.42rem',
+                  minWidth: '1.25rem',
+                  textAlign: 'center',
+                }}
+              >
+                {option.count}
+              </span>
+            )}
           </button>
         );
       })}

@@ -56,6 +56,15 @@ _ISOLATED_ENV = (
     "WT_BACKUP_S3_SCHEDULE_TIME_IST",
     "WT_BACKUP_S3_RETENTION_COUNT",
     "WT_BACKUP_S3_INCLUDE_MEDIA",
+    "WT_IMAP_ENABLED",
+    "WT_IMAP_HOST",
+    "WT_IMAP_PORT",
+    "WT_IMAP_USERNAME",
+    "WT_IMAP_PASSWORD",
+    "WT_IMAP_FOLDER",
+    "WT_IMAP_POLL_INTERVAL_MINUTES",
+    "WT_IMAP_LOOKBACK_DAYS",
+    "WT_IMAP_SENDER_ALLOWLIST",
 )
 
 # Root conftest is imported before test modules/subdirectory conftests (including module-level

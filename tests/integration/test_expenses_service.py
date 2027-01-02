@@ -53,7 +53,7 @@ from wealthtracker.services.loans import (
 )
 
 PREVIOUS_HEAD = "e7c4a9b2f1d6"
-HEAD = "f9a4b6c8d2e1"
+HEAD = "a3b7c9d1e5f2"
 
 
 def _alembic_config() -> Config:

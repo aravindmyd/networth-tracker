@@ -2027,3 +2027,88 @@ class RemoteBackupRunOut(RemoteBackupStatusOut):
     uploaded_size_bytes: int
     pruned_count: int = 0
 
+
+# --- Email / SMS Ingest & Pending Transaction Inbox (issue #494) ---
+
+
+PendingTransactionSource = Literal["email", "sms"]
+PendingTransactionDirection = Literal["debit", "credit"]
+PendingTransactionConfidence = Literal["high", "medium", "low"]
+PendingTransactionStatus = Literal["pending", "confirmed", "ignored"]
+
+
+class PendingTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source: PendingTransactionSource
+    bank: str | None = None
+    sender: str | None = None
+    subject: str | None = None
+    occurred_on: date
+    direction: PendingTransactionDirection
+    amount_paise: int
+    merchant: str
+    account_hint: str | None = None
+    payment_method: str
+    suggested_category_id: int | None = None
+    confidence: PendingTransactionConfidence
+    status: PendingTransactionStatus
+    raw_snippet: str | None = None
+    linked_expense_id: int | None = None
+    linked_income_entry_id: int | None = None
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class PendingConfirmIn(BaseModel):
+    merchant: str | None = Field(default=None, min_length=1, max_length=200)
+    amount_paise: int | None = Field(default=None, gt=0, le=MAX_MONEY_PAISE)
+    occurred_on: date | None = None
+    category_id: int | None = None
+    income_category: str | None = Field(default=None, max_length=40)
+    owner: str | None = Field(default=None, max_length=80)
+    payment_method: str | None = Field(default=None, max_length=32)
+    credit_card_id: int | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class PendingConfirmOut(BaseModel):
+    pending: PendingTransactionOut
+    expense_id: int | None = None
+    income_entry_id: int | None = None
+
+
+class IngestStatusOut(BaseModel):
+    configured: bool
+    enabled: bool
+    folder: str
+    poll_interval_minutes: int
+    last_poll_at: datetime | None = None
+    last_status: Literal["ok", "error", "never"] = "never"
+    last_error: str | None = None
+    last_imported_count: int = 0
+    pending_count: int = 0
+
+
+class IngestPollOut(BaseModel):
+    scanned: int
+    imported: int
+    duplicates: int
+    dropped: int
+    polled_at: datetime
+
+
+class IngestMessageIn(BaseModel):
+    source: PendingTransactionSource = "sms"
+    sender: str | None = Field(default=None, max_length=160)
+    subject: str | None = Field(default=None, max_length=240)
+    body: str = Field(..., min_length=1, max_length=16384)
+    is_html: bool = False
+    received_on: date | None = None
+
+
+class IngestMessageOut(BaseModel):
+    status: Literal["queued", "duplicate", "dropped"]
+    pending: PendingTransactionOut | None = None
+

@@ -992,3 +992,69 @@ class GoalLink(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
     )
+
+
+class PendingTransaction(Base):
+    """Parsed bank/UPI transaction awaiting user review (Confirm or Ignore)."""
+
+    __tablename__ = "pending_transactions"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="ck_pending_transactions_amount_positive"),
+        CheckConstraint(
+            "source IN ('email', 'sms')",
+            name="ck_pending_transactions_source",
+        ),
+        CheckConstraint(
+            "direction IN ('debit', 'credit')",
+            name="ck_pending_transactions_direction",
+        ),
+        CheckConstraint(
+            "confidence IN ('high', 'medium', 'low')",
+            name="ck_pending_transactions_confidence",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'ignored')",
+            name="ck_pending_transactions_status",
+        ),
+        UniqueConstraint(
+            "household_id",
+            "fingerprint",
+            name="uq_pending_transactions_household_fingerprint",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    source: Mapped[str] = mapped_column(String(16))
+    bank: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sender: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    occurred_on: Mapped[date] = mapped_column(Date, index=True)
+    direction: Mapped[str] = mapped_column(String(10))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    merchant: Mapped[str] = mapped_column(String(200))
+    account_hint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    payment_method: Mapped[str] = mapped_column(
+        String(32), default="upi", server_default=text("'upi'")
+    )
+    suggested_category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expense_categories.id", ondelete="SET NULL"), nullable=True
+    )
+    confidence: Mapped[str] = mapped_column(
+        String(12), default="medium", server_default=text("'medium'")
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending", server_default=text("'pending'"), index=True
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    raw_snippet: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    linked_expense_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True
+    )
+    linked_income_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

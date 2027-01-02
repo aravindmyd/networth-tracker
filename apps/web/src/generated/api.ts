@@ -2568,6 +2568,61 @@ export interface IncomeUpsert {
   take_home_paise: number;
 }
 
+/** IngestMessageOut */
+export interface IngestMessageOut {
+  pending?: PendingTransactionOut | null;
+  /** Status */
+  status: "queued" | "duplicate" | "dropped";
+}
+
+/** IngestPollOut */
+export interface IngestPollOut {
+  /** Dropped */
+  dropped: number;
+  /** Duplicates */
+  duplicates: number;
+  /** Imported */
+  imported: number;
+  /**
+   * Polled At
+   * @format date-time
+   */
+  polled_at: string;
+  /** Scanned */
+  scanned: number;
+}
+
+/** IngestStatusOut */
+export interface IngestStatusOut {
+  /** Configured */
+  configured: boolean;
+  /** Enabled */
+  enabled: boolean;
+  /** Folder */
+  folder: string;
+  /** Last Error */
+  last_error?: string | null;
+  /**
+   * Last Imported Count
+   * @default 0
+   */
+  last_imported_count?: number;
+  /** Last Poll At */
+  last_poll_at?: string | null;
+  /**
+   * Last Status
+   * @default "never"
+   */
+  last_status?: "ok" | "error" | "never";
+  /**
+   * Pending Count
+   * @default 0
+   */
+  pending_count?: number;
+  /** Poll Interval Minutes */
+  poll_interval_minutes: number;
+}
+
 /** InvestmentLedgerReconciliationOut */
 export interface InvestmentLedgerReconciliationOut {
   /** Contributions Difference Paise */
@@ -3440,6 +3495,85 @@ export interface PaymentUpdate {
   on?: string | null;
   /** Principal Paise */
   principal_paise?: number | null;
+}
+
+/** PendingConfirmIn */
+export interface PendingConfirmIn {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Category Id */
+  category_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** Income Category */
+  income_category?: string | null;
+  /** Merchant */
+  merchant?: string | null;
+  /** Note */
+  note?: string | null;
+  /** Occurred On */
+  occurred_on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Payment Method */
+  payment_method?: string | null;
+}
+
+/** PendingConfirmOut */
+export interface PendingConfirmOut {
+  /** Expense Id */
+  expense_id?: number | null;
+  /** Income Entry Id */
+  income_entry_id?: number | null;
+  pending: PendingTransactionOut;
+}
+
+/** PendingTransactionOut */
+export interface PendingTransactionOut {
+  /** Account Hint */
+  account_hint?: string | null;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Bank */
+  bank?: string | null;
+  /** Confidence */
+  confidence: "high" | "medium" | "low";
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Direction */
+  direction: "debit" | "credit";
+  /** Id */
+  id: number;
+  /** Linked Expense Id */
+  linked_expense_id?: number | null;
+  /** Linked Income Entry Id */
+  linked_income_entry_id?: number | null;
+  /** Merchant */
+  merchant: string;
+  /**
+   * Occurred On
+   * @format date
+   */
+  occurred_on: string;
+  /** Payment Method */
+  payment_method: string;
+  /** Raw Snippet */
+  raw_snippet?: string | null;
+  /** Resolved At */
+  resolved_at?: string | null;
+  /** Sender */
+  sender?: string | null;
+  /** Source */
+  source: "email" | "sms";
+  /** Status */
+  status: "pending" | "confirmed" | "ignored";
+  /** Subject */
+  subject?: string | null;
+  /** Suggested Category Id */
+  suggested_category_id?: number | null;
 }
 
 /** PolicyCreate */

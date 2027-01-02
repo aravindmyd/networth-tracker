@@ -1,0 +1,387 @@
+"""Unit + integration tests for read-only IMAP poller, Indian bank parser & pending inbox."""
+
+from __future__ import annotations
+
+import email.message
+import sqlite3
+from datetime import date
+from unittest.mock import MagicMock
+
+import pytest
+from alembic import command
+from alembic.config import Config
+
+from wealthtracker.config import Settings
+from wealthtracker.jobs.scheduler import create_scheduler
+from wealthtracker.resources import resolve_migrations_dir
+from wealthtracker.services import ingest_parser as parser
+from wealthtracker.services.imap_poller import _fetch_messages_readonly
+
+
+def _csrf_headers(client) -> dict[str, str]:
+    token = client.cookies.get("wt_csrf", "")
+    return {"X-CSRF-Token": token} if token else {}
+
+
+async def _register(client, email_addr: str = "ingest@example.com") -> None:
+    response = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "name": "Ingest Owner",
+            "email": email_addr,
+            "password": "StrongPassword!123",
+        },
+    )
+    assert response.status_code in (200, 201), response.text
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        ("HDFC OTP Alert", "Your OTP is 482910 for Rs. 500.00 txn at Amazon. Do not share."),
+        ("One-Time Password", "Use one-time password 123456 to approve Rs. 1,000.00 debit."),
+        ("Verification Code", "Your verification code for ICICI login is 889911."),
+        ("Card Security", "Never share your CVV 123 or ATM PIN with anyone."),
+        ("MPIN Reset", "Your MPIN has been changed for A/c XX1234."),
+        ("Password Reset", "Click here to reset your password for netbanking."),
+        ("Login Alert", "New login alert detected for your account on 02-01-2027."),
+    ],
+)
+def test_security_messages_are_hard_dropped(subject: str, body: str):
+    assert parser.parse_transaction_message(subject=subject, body=body) is None
+
+
+@pytest.mark.parametrize(
+    ("sender", "subject", "body", "expected_bank", "expected_dir", "expected_paise", "expected_hint"),
+    [
+        (
+            "alerts@hdfcbank.net",
+            "HDFC Bank Alert",
+            "Rs. 1,250.50 debited from A/c XX1234 to VPA swiggy@icici on 02-01-2027.",
+            "HDFC",
+            "debit",
+            125050,
+            "1234",
+        ),
+        (
+            "alert@icicibank.com",
+            "ICICI Bank Transaction Alert",
+            "INR 2,50,000.00 credited to Acct XX5678 from Acme Payroll on 01-Jan-2027.",
+            "ICICI",
+            "credit",
+            25000000,
+            "5678",
+        ),
+        (
+            "alerts@sbi.co.in",
+            "SBI Debit Alert",
+            "Dear Customer, Rs.450.00 debited by transfer from A/c XXXXX9012 towards Zomato on 02/01/27.",
+            "SBI",
+            "debit",
+            45000,
+            "9012",
+        ),
+        (
+            "alerts@axisbank.com",
+            "Axis Bank Credit Card Alert",
+            "INR 3,499.00 spent on Axis Bank Credit Card ending 4321 at Amazon India on 02-01-2027.",
+            "Axis",
+            "debit",
+            349900,
+            "4321",
+        ),
+        (
+            "alerts@kotak.com",
+            "Kotak Bank Alert",
+            "Sent ₹12,34,567.89 from Kotak Bank A/c XX7890 to Builder Corp on 2027-01-02 via NEFT.",
+            "Kotak",
+            "debit",
+            123456789,
+            "7890",
+        ),
+        (
+            "AmericanExpress@aexp.com",
+            "Amex Purchase Alert",
+            "INR 8,900.25 charged on your Amex card ending 1008 at Apple Store on 02 Jan 2027.",
+            "Amex",
+            "debit",
+            890025,
+            "1008",
+        ),
+        (
+            "alerts@cred.club",
+            "CRED payment received",
+            "Payment of Rs. 25,000.00 paid towards HDFC Credit Card ending 1234 via CRED on 02-01-2027.",
+            "CRED",
+            "debit",
+            2500000,
+            "1234",
+        ),
+        (
+            "bank@unknown.example",
+            "Transaction alert",
+            "Rs. 799 credited to your account ending 6543 from Refund Desk on 02-01-2027.",
+            None,
+            "credit",
+            79900,
+            "6543",
+        ),
+    ],
+)
+def test_indian_bank_regex_parsing(
+    sender: str,
+    subject: str,
+    body: str,
+    expected_bank: str | None,
+    expected_dir: str,
+    expected_paise: int,
+    expected_hint: str,
+):
+    parsed = parser.parse_transaction_message(sender=sender, subject=subject, body=body)
+    assert parsed is not None
+    assert parsed.bank == expected_bank
+    assert parsed.direction == expected_dir
+    assert parsed.amount_paise == expected_paise
+    assert parsed.account_hint == expected_hint
+    assert parsed.confidence == ("high" if expected_bank else "medium")
+
+
+def test_html_only_email_parsing_and_snippet_scrubbing():
+    html_body = """
+    <html><head><style>.x{color:red}</style><script>alert(1)</script></head>
+    <body>
+      <p>Dear Customer,</p>
+      <p><strong>Rs. 1,499.00</strong> debited from A/c 123456789012 at BigBasket on 02-01-2027.
+      Ref 987654321098.</p>
+    </body></html>
+    """
+    parsed = parser.parse_transaction_message(
+        sender="alerts@hdfcbank.net",
+        subject="HDFC Alert",
+        body=html_body,
+        is_html=True,
+    )
+    assert parsed is not None
+    assert parsed.bank == "HDFC"
+    assert parsed.amount_paise == 149900
+    assert parsed.direction == "debit"
+    assert parsed.merchant == "BigBasket"
+    assert parsed.occurred_on == date(2027, 1, 2)
+    assert "123456789012" not in parsed.raw_snippet
+    assert "987654321098" not in parsed.raw_snippet
+    assert "****9012" in parsed.raw_snippet
+
+
+def test_imap_fetch_uses_readonly_and_body_peek(monkeypatch, tmp_path):
+    msg = email.message.EmailMessage()
+    msg["From"] = "alerts@hdfcbank.net"
+    msg["Subject"] = "HDFC Bank Alert"
+    msg["Date"] = "Fri, 02 Jan 2027 10:00:00 +0530"
+    msg.set_content("Rs. 550.00 debited from A/c XX1234 at Blinkit on 02-01-2027.")
+    raw = msg.as_bytes()
+
+    mock_conn = MagicMock()
+    mock_conn.select.return_value = ("OK", [b"1"])
+    mock_conn.search.return_value = ("OK", [b"1"])
+    mock_conn.fetch.return_value = ("OK", [(b"1 (BODY.PEEK[] {100})", raw)])
+
+    mock_cls = MagicMock(return_value=mock_conn)
+    monkeypatch.setattr("imaplib.IMAP4_SSL", mock_cls)
+
+    settings = Settings(
+        imap_enabled=True,
+        imap_host="imap.example.com",
+        imap_port=993,
+        imap_username="user@example.com",
+        imap_password="secret-app-password",
+        imap_folder="BankAlerts",
+        uploads_dir=str(tmp_path / "uploads"),
+    )
+
+    messages = _fetch_messages_readonly(settings)
+    assert len(messages) == 1
+    assert messages[0].subject == "HDFC Bank Alert"
+    mock_cls.assert_called_once_with("imap.example.com", 993, timeout=20)
+    mock_conn.login.assert_called_once_with("user@example.com", "secret-app-password")
+    mock_conn.select.assert_called_once_with("BankAlerts", readonly=True)
+    mock_conn.fetch.assert_called_once_with(b"1", "(BODY.PEEK[])")
+    mock_conn.logout.assert_called_once()
+
+
+def test_scheduler_registers_imap_job_only_when_enabled_and_configured(tmp_path):
+    disabled = Settings(
+        metal_scheduler_enabled=False,
+        imap_enabled=False,
+        uploads_dir=str(tmp_path / "u1"),
+    )
+    assert create_scheduler(disabled).get_job("imap_ingest_poll") is None
+
+    enabled = Settings(
+        metal_scheduler_enabled=False,
+        imap_enabled=True,
+        imap_host="imap.example.com",
+        imap_username="u@example.com",
+        imap_password="pw",
+        imap_poll_interval_minutes=15,
+        uploads_dir=str(tmp_path / "u2"),
+    )
+    job = create_scheduler(enabled).get_job("imap_ingest_poll")
+    assert job is not None
+
+
+@pytest.mark.asyncio
+async def test_ingest_webhook_dedup_otp_drop_confirm_ignore_and_size_limit(client):
+    await _register(client)
+    headers = _csrf_headers(client)
+
+    # 1. Status is safe and never leaks credentials.
+    status_res = await client.get("/api/v1/ingest/status")
+    assert status_res.status_code == 200
+    status_data = status_res.json()
+    assert status_data["configured"] is False
+    assert status_data["pending_count"] == 0
+    assert "password" not in status_data
+    assert "username" not in status_data
+
+    # 2. Manual poll returns 400 when unconfigured.
+    poll_res = await client.post("/api/v1/ingest/poll", headers=headers)
+    assert poll_res.status_code == 400
+
+    # 3. OTP webhook message is dropped and creates zero pending rows.
+    otp_res = await client.post(
+        "/api/v1/ingest/message",
+        headers=headers,
+        json={
+            "source": "sms",
+            "sender": "HDFCBK",
+            "body": "Your OTP is 654321 for Rs. 1,000.00 transaction. Do not share.",
+        },
+    )
+    assert otp_res.status_code == 200
+    assert otp_res.json() == {"status": "dropped", "pending": None}
+
+    # 4. Debit SMS is queued; repeating it returns duplicate.
+    debit_payload = {
+        "source": "sms",
+        "sender": "HDFCBK",
+        "body": "Rs. 1,250.00 debited from A/c XX1234 at Swiggy on 02-01-2027.",
+    }
+    first = await client.post("/api/v1/ingest/message", headers=headers, json=debit_payload)
+    assert first.status_code == 200
+    assert first.json()["status"] == "queued"
+    debit_item = first.json()["pending"]
+    assert debit_item["bank"] == "HDFC"
+    assert debit_item["amount_paise"] == 125000
+    assert debit_item["raw_snippet"] is not None
+
+    dup = await client.post("/api/v1/ingest/message", headers=headers, json=debit_payload)
+    assert dup.status_code == 200
+    assert dup.json()["status"] == "duplicate"
+
+    # 5. Credit SMS queued.
+    credit_res = await client.post(
+        "/api/v1/ingest/message",
+        headers=headers,
+        json={
+            "source": "sms",
+            "sender": "ICICIB",
+            "body": "INR 50,000.00 credited to Acct XX5678 from Consulting Client on 02-01-2027.",
+        },
+    )
+    assert credit_res.status_code == 200
+    credit_item = credit_res.json()["pending"]
+
+    # 6. Another debit to ignore.
+    ignore_res = await client.post(
+        "/api/v1/ingest/message",
+        headers=headers,
+        json={
+            "source": "sms",
+            "sender": "AXISBK",
+            "body": "INR 299.00 spent on Axis Bank Credit Card ending 4321 at Spotify on 02-01-2027.",
+        },
+    )
+    assert ignore_res.status_code == 200
+    ignore_item = ignore_res.json()["pending"]
+
+    # 7. Pending list shows 3 items.
+    pending_list = await client.get("/api/v1/ingest/pending?status=pending")
+    assert pending_list.status_code == 200
+    assert len(pending_list.json()) == 3
+
+    # 8. Confirm debit -> creates Expense(source="import") and clears raw_snippet.
+    conf_debit = await client.post(
+        f"/api/v1/ingest/pending/{debit_item['id']}/confirm",
+        headers=headers,
+        json={"merchant": "Swiggy Dinner"},
+    )
+    assert conf_debit.status_code == 200, conf_debit.text
+    conf_debit_data = conf_debit.json()
+    assert conf_debit_data["expense_id"] is not None
+    assert conf_debit_data["pending"]["status"] == "confirmed"
+    assert conf_debit_data["pending"]["raw_snippet"] is None
+    assert conf_debit_data["pending"]["linked_expense_id"] == conf_debit_data["expense_id"]
+
+    # Confirming debit created an Expense row with source="import".
+    exp_res = await client.get(f"/api/v1/expenses/{conf_debit_data['expense_id']}")
+    assert exp_res.status_code == 200
+    assert exp_res.json()["source"] == "import"
+    assert exp_res.json()["label"] == "Swiggy Dinner"
+    assert exp_res.json()["amount_paise"] == 125000
+
+    # 9. Confirm credit -> creates IncomeEntry and clears raw_snippet.
+    conf_credit = await client.post(
+        f"/api/v1/ingest/pending/{credit_item['id']}/confirm",
+        headers=headers,
+        json={"income_category": "freelance"},
+    )
+    assert conf_credit.status_code == 200, conf_credit.text
+    conf_credit_data = conf_credit.json()
+    assert conf_credit_data["income_entry_id"] is not None
+    assert conf_credit_data["pending"]["status"] == "confirmed"
+    assert conf_credit_data["pending"]["raw_snippet"] is None
+
+    # 10. Ignore clears raw_snippet.
+    ign = await client.post(
+        f"/api/v1/ingest/pending/{ignore_item['id']}/ignore",
+        headers=headers,
+    )
+    assert ign.status_code == 200
+    assert ign.json()["status"] == "ignored"
+    assert ign.json()["raw_snippet"] is None
+
+    # 11. 16 KB body size limit returns 413.
+    oversized = '{"source":"sms","body":"' + ("x" * (17 * 1024)) + '"}'
+    big_res = await client.post(
+        "/api/v1/ingest/message",
+        headers={**headers, "Content-Type": "application/json"},
+        content=oversized,
+    )
+    assert big_res.status_code == 413
+
+
+def test_pending_transactions_migration_upgrade_downgrade(tmp_path, monkeypatch):
+    db_path = tmp_path / "pending_mig.db"
+    monkeypatch.setenv("WT_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = Config()
+    config.set_main_option("script_location", str(resolve_migrations_dir()))
+
+    command.upgrade(config, "a3b7c9d1e5f2")
+    with sqlite3.connect(db_path) as conn:
+        rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        assert rev == ("a3b7c9d1e5f2",)
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert "pending_transactions" in tables
+
+    command.downgrade(config, "f9a4b6c8d2e1")
+    with sqlite3.connect(db_path) as conn:
+        rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        assert rev == ("f9a4b6c8d2e1",)
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert "pending_transactions" not in tables

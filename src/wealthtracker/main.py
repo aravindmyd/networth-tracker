@@ -92,8 +92,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if settings.auto_create_tables:
             async with get_engine().begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
-        if settings.metal_scheduler_enabled or (
-            settings.backup_s3_enabled and settings.backup_s3_configured
+        if (
+            settings.metal_scheduler_enabled
+            or (settings.backup_s3_enabled and settings.backup_s3_configured)
+            or (settings.imap_enabled and settings.imap_configured)
         ):
             scheduler = create_scheduler(settings)
             scheduler.start()

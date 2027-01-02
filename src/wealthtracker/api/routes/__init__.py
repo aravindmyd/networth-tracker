@@ -16,6 +16,7 @@ from wealthtracker.api.routes import (
     goals,
     history,
     income,
+    ingest,
     insurance,
     metal_rates,
     notifications,
@@ -53,3 +54,4 @@ router.include_router(notifications.router, responses=REST_ERROR_RESPONSES)
 router.include_router(views.router, responses=REST_ERROR_RESPONSES)
 router.include_router(export_import.router, responses=REST_ERROR_RESPONSES)
 router.include_router(remote_backups.router, responses=REST_ERROR_RESPONSES)
+router.include_router(ingest.router, responses=REST_ERROR_RESPONSES)

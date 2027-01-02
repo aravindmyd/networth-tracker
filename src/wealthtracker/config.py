@@ -683,6 +683,70 @@ class Settings(BaseSettings):
             return "Backblaze B2"
         return "S3-compatible"
 
+    # Read-only IMAP email ingest poller (issue #494).
+    # Disabled by default; credentials are never logged or returned by any API endpoint.
+    imap_enabled: bool = False
+    imap_host: str | None = None
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    imap_username: str | None = Field(default=None, repr=False)
+    imap_password: SecretStr | None = Field(default=None, repr=False)
+    imap_folder: str = "INBOX"
+    imap_poll_interval_minutes: int = Field(default=15, ge=5, le=1440)
+    imap_lookback_days: int = Field(default=7, ge=1, le=30)
+    imap_sender_allowlist: str | None = None
+
+    @field_validator("imap_host", "imap_username", "imap_sender_allowlist", mode="before")
+    @classmethod
+    def _normalise_imap_optional_str(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("IMAP setting must be a string")
+        raw = value.strip()
+        return raw or None
+
+    @field_validator("imap_folder", mode="before")
+    @classmethod
+    def _normalise_imap_folder(cls, value: Any) -> str:
+        if value is None:
+            return "INBOX"
+        if not isinstance(value, str):
+            raise ValueError("WT_IMAP_FOLDER must be a string")
+        raw = value.strip()
+        return raw or "INBOX"
+
+    @field_validator("imap_password", mode="before")
+    @classmethod
+    def _normalise_imap_password(cls, value: Any) -> SecretStr | None:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            raw = value.get_secret_value().strip()
+        elif isinstance(value, str):
+            raw = value.strip()
+        else:
+            raise ValueError("WT_IMAP_PASSWORD must be a string")
+        return SecretStr(raw) if raw else None
+
+    @property
+    def imap_configured(self) -> bool:
+        return bool(
+            self.imap_host
+            and self.imap_username
+            and self.imap_password is not None
+            and self.imap_password.get_secret_value()
+        )
+
+    @property
+    def imap_sender_allowlist_entries(self) -> tuple[str, ...]:
+        if not self.imap_sender_allowlist:
+            return ()
+        return tuple(
+            entry.strip().lower()
+            for entry in self.imap_sender_allowlist.split(",")
+            if entry.strip()
+        )
+
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
 

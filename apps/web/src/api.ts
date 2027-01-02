@@ -288,6 +288,21 @@ export type ApiErrorEnvelope = OpenApi.ErrorEnvelopeOut;
 export type ApiValidationIssue = OpenApi.ValidationIssueOut;
 export type RemoteBackupStatus = OpenApi.RemoteBackupStatusOut;
 export type RemoteBackupRun = OpenApi.RemoteBackupRunOut;
+export type PendingTransaction = OpenApi.PendingTransactionOut;
+export type PendingTransactionStatus = OpenApi.PendingTransactionOut['status'];
+export type PendingConfirmInput = OpenApi.PendingConfirmIn;
+export type PendingConfirmResult = OpenApi.PendingConfirmOut;
+export type IngestStatus = OpenApi.IngestStatusOut;
+export type IngestPollResult = OpenApi.IngestPollOut;
+export type IngestMessageInput = {
+  source?: 'email' | 'sms';
+  sender?: string | null;
+  subject?: string | null;
+  body: string;
+  is_html?: boolean;
+  received_on?: string | null;
+};
+export type IngestMessageResult = OpenApi.IngestMessageOut;
 
 export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
@@ -1333,6 +1348,25 @@ export const api = {
   fullBackupDownloadUrl: () => `${API_BASE}/backup/full`,
   remoteBackupStatus: () => request<RemoteBackupStatus>('/backups/status'),
   runRemoteBackup: () => request<RemoteBackupRun>('/backups/run', { method: 'POST' }),
+  // Email / SMS ingest & pending transaction inbox
+  ingestStatus: () => request<IngestStatus>('/ingest/status'),
+  triggerIngestPoll: () => request<IngestPollResult>('/ingest/poll', { method: 'POST' }),
+  listPendingTransactions: (status: PendingTransactionStatus | 'all' = 'pending') =>
+    request<PendingTransaction[]>(`/ingest/pending?status=${encodeURIComponent(status)}`),
+  confirmPendingTransaction: (pendingId: number, payload: PendingConfirmInput = {}) =>
+    request<PendingConfirmResult>(`/ingest/pending/${pendingId}/confirm`, {
+      method: 'POST',
+      body: payload,
+    }),
+  ignorePendingTransaction: (pendingId: number) =>
+    request<PendingTransaction>(`/ingest/pending/${pendingId}/ignore`, {
+      method: 'POST',
+    }),
+  ingestMessage: (payload: IngestMessageInput) =>
+    request<IngestMessageResult>('/ingest/message', {
+      method: 'POST',
+      body: payload,
+    }),
   restoreFullBackup: (
     file: File,
     confirmation: string,

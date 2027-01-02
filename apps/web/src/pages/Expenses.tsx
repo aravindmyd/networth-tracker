@@ -34,6 +34,7 @@ import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import { IncomeEntriesList } from '../components/IncomeEntriesPanel';
 import { RecurringExpensesPanel } from '../components/RecurringExpensesPanel';
+import { PendingInboxPanel } from '../components/PendingInboxPanel';
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -127,7 +128,7 @@ import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type ScopeMode = 'month' | 'all';
-type ExpenseSection = 'expenses' | 'reports' | 'recurring';
+type ExpenseSection = 'expenses' | 'reports' | 'recurring' | 'inbox';
 type CategoryBreakdownView = 'donut' | 'bars';
 type ExpenseFieldKey = 'on' | 'label' | 'amount';
 
@@ -200,6 +201,7 @@ const SECTION_OPTIONS: { value: ExpenseSection; label: string }[] = [
   { value: 'expenses', label: 'Expenses' },
   { value: 'reports', label: 'Reports' },
   { value: 'recurring', label: 'Recurring' },
+  { value: 'inbox', label: 'Inbox' },
 ];
 
 const CALENDAR_VIEW_OPTIONS: { value: ExpenseCalendarView; label: string }[] = [
@@ -262,6 +264,7 @@ export default function ExpensesPage() {
   const month = selectedDate.slice(0, 7);
   const [calendarView, setCalendarView] = useState<ExpenseCalendarView>('month');
   const [section, setSection] = useState<ExpenseSection>('expenses');
+  const [pendingCount, setPendingCount] = useState(0);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -284,6 +287,20 @@ export default function ExpensesPage() {
   });
   const [loadingMoreCalendarEntries, setLoadingMoreCalendarEntries] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void api
+      .ingestStatus()
+      .then((res) => {
+        if (active) setPendingCount(res.pending_count ?? 0);
+      })
+      .catch(() => {
+        /* ignore background badge fetch errors */
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshTick]);
   const calendarEntriesRequestIdRef = useRef(0);
 
   // Modals & status
@@ -1687,7 +1704,9 @@ export default function ExpensesPage() {
       <Tabs
         label="Expense sections"
         value={section}
-        options={SECTION_OPTIONS}
+        options={SECTION_OPTIONS.map((opt) =>
+          opt.value === 'inbox' && pendingCount > 0 ? { ...opt, count: pendingCount } : opt,
+        )}
         onChange={changeSection}
         className="exp-section-tabs"
       />
@@ -2157,6 +2176,16 @@ export default function ExpensesPage() {
           defaultOwner={effectiveOwner ?? ''}
           onCategoryCreated={handleCategoryCreated}
           onExpenseLogged={() => setRefreshTick((t) => t + 1)}
+        />
+      )}
+
+      {section === 'inbox' && (
+        <PendingInboxPanel
+          categories={selectableCategories}
+          owners={scope.owners.filter((o) => o.active).map((o) => o.name)}
+          defaultOwner={effectiveOwner ?? ''}
+          onResolved={() => setRefreshTick((t) => t + 1)}
+          onPendingCountChange={setPendingCount}
         />
       )}
 

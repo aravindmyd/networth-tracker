@@ -1,0 +1,486 @@
+"""Read-only IMAP email poller and pending transaction ingest service.
+
+Uses Python stdlib ``imaplib`` and ``email`` only. Always selects the mailbox with
+``readonly=True`` and fetches messages with ``BODY.PEEK[]`` so emails are never marked
+read, altered, or deleted. Credentials are never logged or returned in API responses.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import email
+import imaplib
+import json
+import logging
+import os
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from email.header import decode_header, make_header
+from email.utils import parseaddr, parsedate_to_datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.config import Settings
+from wealthtracker.models import ExpenseCategory, Household, PendingTransaction
+from wealthtracker.schemas import IngestPollOut, IngestStatusOut
+from wealthtracker.services.errors import DomainError
+from wealthtracker.services.ingest_parser import parse_transaction_message
+
+logger = logging.getLogger(__name__)
+
+_STATUS_FILENAME = "imap_ingest_status.json"
+_IMAP_TIMEOUT_SECONDS = 20
+_MAX_FETCH_MESSAGES = 100
+_MAX_ERROR_LENGTH = 200
+
+
+class ImapIngestError(DomainError):
+    """Raised when an IMAP poll fails or is not configured."""
+
+    status_code = 400
+
+    def __init__(self, message: str, *, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class RawEmailMessage:
+    sender: str | None
+    subject: str | None
+    body: str
+    is_html: bool
+    received_on: date | None
+
+
+def _status_file_path(settings: Settings) -> Path:
+    uploads_path = Path(settings.uploads_dir).expanduser()
+    parent = uploads_path.parent if uploads_path.name else uploads_path
+    return parent / _STATUS_FILENAME
+
+
+def _sanitize_error(exc: BaseException, settings: Settings) -> str:
+    """Return a short safe error string with no credentials."""
+    name = type(exc).__name__
+    msg = str(exc) or name
+    # Scrub any accidental occurrence of username/password.
+    secrets = []
+    if settings.imap_username:
+        secrets.append(settings.imap_username)
+    if settings.imap_password is not None:
+        pw = settings.imap_password.get_secret_value()
+        if pw:
+            secrets.append(pw)
+    for secret in secrets:
+        if secret and secret in msg:
+            msg = msg.replace(secret, "[redacted]")
+    compact = " ".join(msg.split())
+    if len(compact) > _MAX_ERROR_LENGTH:
+        compact = compact[: _MAX_ERROR_LENGTH - 3].rstrip() + "..."
+    return f"{name}: {compact}" if compact and compact != name else name
+
+
+def read_ingest_status_record(settings: Settings) -> dict[str, Any]:
+    path = _status_file_path(settings)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_ingest_status_record(
+    settings: Settings,
+    *,
+    last_status: Literal["ok", "error", "never"],
+    last_error: str | None = None,
+    last_imported_count: int = 0,
+    last_poll_at: datetime | None = None,
+) -> None:
+    path = _status_file_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "last_poll_at": (last_poll_at or datetime.now(UTC)).isoformat(),
+        "last_status": last_status,
+        "last_error": last_error,
+        "last_imported_count": int(last_imported_count),
+    }
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".imap_status_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp_name, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+
+
+def get_ingest_status(settings: Settings, *, pending_count: int) -> IngestStatusOut:
+    record = read_ingest_status_record(settings)
+    raw_last_poll = record.get("last_poll_at")
+    last_poll_at: datetime | None = None
+    if isinstance(raw_last_poll, str) and raw_last_poll:
+        with contextlib.suppress(ValueError):
+            last_poll_at = datetime.fromisoformat(raw_last_poll)
+    raw_status = record.get("last_status")
+    last_status: Literal["ok", "error", "never"] = (
+        raw_status if raw_status in {"ok", "error", "never"} else "never"
+    )
+    last_error = record.get("last_error") if isinstance(record.get("last_error"), str) else None
+    last_imported = record.get("last_imported_count")
+    last_imported_count = int(last_imported) if isinstance(last_imported, int) else 0
+    return IngestStatusOut(
+        configured=settings.imap_configured,
+        enabled=settings.imap_enabled,
+        folder=settings.imap_folder,
+        poll_interval_minutes=settings.imap_poll_interval_minutes,
+        last_poll_at=last_poll_at,
+        last_status=last_status,
+        last_error=last_error,
+        last_imported_count=last_imported_count,
+        pending_count=pending_count,
+    )
+
+
+def _decode_mime_header(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        decoded = str(make_header(decode_header(value))).strip()
+        return decoded[:240] if decoded else None
+    except Exception:  # noqa: BLE001
+        return value.strip()[:240] or None
+
+
+def _sender_allowed(sender: str | None, allowlist: tuple[str, ...]) -> bool:
+    if not allowlist:
+        return True
+    if not sender:
+        return False
+    _, addr = parseaddr(sender)
+    candidate = (addr or sender).strip().lower()
+    for entry in allowlist:
+        if entry.startswith("@"):
+            if candidate.endswith(entry):
+                return True
+        elif "@" in entry:
+            if candidate == entry:
+                return True
+        else:
+            if candidate.endswith(f"@{entry}") or candidate.endswith(f".{entry}"):
+                return True
+    return False
+
+
+def _extract_email_body(msg: email.message.Message) -> tuple[str, bool]:
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+    if msg.is_multipart():
+        for part in msg.walk():
+            disposition = str(part.get("Content-Disposition") or "").lower()
+            if "attachment" in disposition:
+                continue
+            ctype = part.get_content_type().lower()
+            payload = part.get_payload(decode=True)
+            if not isinstance(payload, bytes):
+                continue
+            charset = part.get_content_charset() or "utf-8"
+            try:
+                text = payload.decode(charset, errors="replace")
+            except LookupError:
+                text = payload.decode("utf-8", errors="replace")
+            if ctype == "text/plain":
+                plain_parts.append(text)
+            elif ctype == "text/html":
+                html_parts.append(text)
+    else:
+        payload = msg.get_payload(decode=True)
+        if isinstance(payload, bytes):
+            charset = msg.get_content_charset() or "utf-8"
+            try:
+                text = payload.decode(charset, errors="replace")
+            except LookupError:
+                text = payload.decode("utf-8", errors="replace")
+            if msg.get_content_type().lower() == "text/html":
+                html_parts.append(text)
+            else:
+                plain_parts.append(text)
+    if plain_parts:
+        return "\n".join(plain_parts), False
+    if html_parts:
+        return "\n".join(html_parts), True
+    return "", False
+
+
+def _fetch_messages_readonly(settings: Settings) -> list[RawEmailMessage]:
+    """Connect over SSL, select readonly=True, and fetch recent messages via BODY.PEEK[]."""
+    host = settings.imap_host
+    username = settings.imap_username
+    password = settings.imap_password.get_secret_value() if settings.imap_password else None
+    if not (host and username and password):
+        raise ImapIngestError("IMAP email ingest is not configured")
+
+    since_date = (datetime.now(UTC) - timedelta(days=settings.imap_lookback_days)).strftime(
+        "%d-%b-%Y"
+    )
+    allowlist = settings.imap_sender_allowlist_entries
+    results: list[RawEmailMessage] = []
+
+    conn = imaplib.IMAP4_SSL(host, settings.imap_port, timeout=_IMAP_TIMEOUT_SECONDS)
+    try:
+        conn.login(username, password)
+        status, _ = conn.select(settings.imap_folder, readonly=True)
+        if status != "OK":
+            raise ImapIngestError("Failed to open IMAP folder in read-only mode")
+
+        status, data = conn.search(None, f"(SINCE {since_date})")
+        if status != "OK" or not data or not data[0]:
+            return []
+
+        msg_ids = data[0].split()
+        # Process newest messages up to the cap.
+        for msg_id in reversed(msg_ids[-_MAX_FETCH_MESSAGES:]):
+            fetch_status, fetch_data = conn.fetch(msg_id, "(BODY.PEEK[])")
+            if fetch_status != "OK" or not fetch_data:
+                continue
+            raw_bytes: bytes | None = None
+            for item in fetch_data:
+                if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes):
+                    raw_bytes = item[1]
+                    break
+            if raw_bytes is None:
+                continue
+            msg = email.message_from_bytes(raw_bytes)
+            sender = _decode_mime_header(msg.get("From"))
+            if not _sender_allowed(sender, allowlist):
+                continue
+            subject = _decode_mime_header(msg.get("Subject"))
+            body, is_html = _extract_email_body(msg)
+            received_on: date | None = None
+            date_header = msg.get("Date")
+            if date_header:
+                with contextlib.suppress(ValueError, TypeError, IndexError):
+                    received_on = parsedate_to_datetime(date_header).date()
+            results.append(
+                RawEmailMessage(
+                    sender=sender,
+                    subject=subject,
+                    body=body,
+                    is_html=is_html,
+                    received_on=received_on,
+                )
+            )
+    finally:
+        with contextlib.suppress(Exception):
+            conn.logout()
+    return results
+
+
+async def _suggest_category_id(
+    session: AsyncSession, household_id: int, merchant: str, direction: str
+) -> int | None:
+    if direction != "debit":
+        return None
+    lower = merchant.lower()
+    keyword_map = (
+        (("swiggy", "zomato", "dominos", "starbucks", "restaurant", "cafe"), "dining"),
+        (("bigbasket", "blinkit", "zepto", "dmart", "instamart", "grocer"), "grocer"),
+        (("uber", "ola", "rapido", "metro", "irctc", "petrol", "fuel", "shell"), "transport"),
+        (("amazon", "flipkart", "myntra", "ajio"), "shopping"),
+        (("netflix", "spotify", "hotstar", "prime video", "youtube"), "entertain"),
+        (("bescom", "airtel", "jio", "act fibernet", "electricity", "broadband"), "util"),
+    )
+    cats = (
+        await session.execute(
+            select(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
+        )
+    ).scalars().all()
+    if not cats:
+        return None
+    for keywords, cat_hint in keyword_map:
+        if any(k in lower for k in keywords):
+            for cat in cats:
+                if cat_hint in cat.name.lower():
+                    return cat.id
+    return None
+
+
+async def ingest_message_text(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    source: Literal["email", "sms"],
+    body: str,
+    subject: str | None = None,
+    sender: str | None = None,
+    is_html: bool = False,
+    fallback_date: date | None = None,
+    commit: bool = True,
+) -> tuple[PendingTransaction | None, bool, bool]:
+    """Parse, filter, deduplicate and insert a single message into pending_transactions.
+
+    Returns ``(row, created, dropped)``.
+    - If hard-dropped (OTP/PIN/CVV/noise/unparsed): ``(None, False, True)``.
+    - If duplicate fingerprint already exists: ``(existing_or_none, False, False)``.
+    - If inserted: ``(row, True, False)``.
+    """
+    parsed = parse_transaction_message(
+        body=body,
+        subject=subject,
+        sender=sender,
+        is_html=is_html,
+        fallback_date=fallback_date,
+    )
+    if parsed is None:
+        return None, False, True
+
+    existing = await session.scalar(
+        select(PendingTransaction).where(
+            PendingTransaction.household_id == household_id,
+            PendingTransaction.fingerprint == parsed.fingerprint,
+        )
+    )
+    if existing is not None:
+        return existing, False, False
+
+    suggested_cat_id = await _suggest_category_id(
+        session, household_id, parsed.merchant, parsed.direction
+    )
+    row = PendingTransaction(
+        household_id=household_id,
+        source=source,
+        bank=parsed.bank,
+        sender=sender[:160] if sender else None,
+        subject=subject[:240] if subject else None,
+        occurred_on=parsed.occurred_on,
+        direction=parsed.direction,
+        amount_paise=parsed.amount_paise,
+        merchant=parsed.merchant,
+        account_hint=parsed.account_hint,
+        payment_method=parsed.payment_method,
+        suggested_category_id=suggested_cat_id,
+        confidence=parsed.confidence,
+        status="pending",
+        fingerprint=parsed.fingerprint,
+        raw_snippet=parsed.raw_snippet,
+    )
+    try:
+        async with session.begin_nested():
+            session.add(row)
+            await session.flush()
+    except IntegrityError:
+        existing_after = await session.scalar(
+            select(PendingTransaction).where(
+                PendingTransaction.household_id == household_id,
+                PendingTransaction.fingerprint == parsed.fingerprint,
+            )
+        )
+        return existing_after, False, False
+
+    if commit:
+        await session.commit()
+        await session.refresh(row)
+    return row, True, False
+
+
+async def count_pending(session: AsyncSession, household_id: int) -> int:
+    value = await session.scalar(
+        select(func.count(PendingTransaction.id)).where(
+            PendingTransaction.household_id == household_id,
+            PendingTransaction.status == "pending",
+        )
+    )
+    return int(value or 0)
+
+
+async def poll_household_imap(
+    session: AsyncSession,
+    household_id: int,
+    settings: Settings,
+) -> IngestPollOut:
+    """Fetch recent messages over read-only IMAP and persist new pending transactions."""
+    if not settings.imap_configured:
+        raise ImapIngestError("IMAP email ingest is not configured", status_code=400)
+
+    now = datetime.now(UTC)
+    try:
+        messages = await asyncio.to_thread(_fetch_messages_readonly, settings)
+    except ImapIngestError as exc:
+        safe_err = _sanitize_error(exc, settings)
+        write_ingest_status_record(
+            settings,
+            last_status="error",
+            last_error=safe_err,
+            last_imported_count=0,
+            last_poll_at=now,
+        )
+        raise ImapIngestError(safe_err, status_code=exc.status_code) from None
+    except Exception as exc:  # noqa: BLE001
+        safe_err = _sanitize_error(exc, settings)
+        write_ingest_status_record(
+            settings,
+            last_status="error",
+            last_error=safe_err,
+            last_imported_count=0,
+            last_poll_at=now,
+        )
+        logger.warning("IMAP poll failed (%s)", type(exc).__name__)
+        raise ImapIngestError(safe_err, status_code=502) from None
+
+    imported_count = 0
+    duplicate_count = 0
+    dropped_count = 0
+    for msg in messages:
+        _, created, dropped = await ingest_message_text(
+            session,
+            household_id,
+            source="email",
+            body=msg.body,
+            subject=msg.subject,
+            sender=msg.sender,
+            is_html=msg.is_html,
+            fallback_date=msg.received_on,
+            commit=False,
+        )
+        if dropped:
+            dropped_count += 1
+        elif created:
+            imported_count += 1
+        else:
+            duplicate_count += 1
+
+    await session.commit()
+    write_ingest_status_record(
+        settings,
+        last_status="ok",
+        last_error=None,
+        last_imported_count=imported_count,
+        last_poll_at=now,
+    )
+    return IngestPollOut(
+        scanned=len(messages),
+        imported=imported_count,
+        duplicates=duplicate_count,
+        dropped=dropped_count,
+        polled_at=now,
+    )
+
+
+async def run_scheduled_imap_poll(session: AsyncSession, settings: Settings) -> int:
+    """Poll IMAP for every household (scheduled background job)."""
+    if not (settings.imap_enabled and settings.imap_configured):
+        return 0
+    household_ids = list((await session.execute(select(Household.id))).scalars().all())
+    total_imported = 0
+    for household_id in household_ids:
+        result = await poll_household_imap(session, household_id, settings)
+        total_imported += result.imported
+    return total_imported

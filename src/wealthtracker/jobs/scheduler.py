@@ -6,11 +6,13 @@ import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from wealthtracker.config import Settings, parse_ist_time
 from wealthtracker.db import session_factory
 from wealthtracker.observability import send_alert
 from wealthtracker.services import history as history_service
+from wealthtracker.services import imap_poller as imap_poller_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import metal_rates as metal_rates_service
 from wealthtracker.services import reminders as reminders_service
@@ -139,6 +141,24 @@ async def run_remote_backup(settings: Settings | None = None) -> None:
         await _notify_job_failure("daily_remote_backup", exc, resolved)
 
 
+async def run_imap_ingest_poll(settings: Settings | None = None) -> None:
+    """Poll read-only IMAP mailbox for bank alerts. Never raises."""
+    resolved = settings or Settings()
+    if not (resolved.imap_enabled and resolved.imap_configured):
+        return
+    try:
+        async with session_factory()() as session:
+            imported = await imap_poller_service.run_scheduled_imap_poll(session, resolved)
+        logger.info("Scheduled IMAP ingest poll finished: %s imported", imported)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Scheduled IMAP ingest poll failed (%s)",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        await _notify_job_failure("imap_ingest_poll", exc, resolved)
+
+
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
     settings = settings or Settings()
     scheduler = AsyncIOScheduler(timezone=TIMEZONE)
@@ -187,6 +207,16 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
             run_remote_backup,
             CronTrigger(hour=int(hour_str), minute=int(minute_str), timezone=TIMEZONE),
             id="daily_remote_backup",
+            kwargs={"settings": settings},
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    if settings.imap_enabled and settings.imap_configured:
+        scheduler.add_job(
+            run_imap_ingest_poll,
+            IntervalTrigger(minutes=settings.imap_poll_interval_minutes),
+            id="imap_ingest_poll",
             kwargs={"settings": settings},
             replace_existing=True,
             max_instances=1,
