@@ -5,6 +5,43 @@ import { currentMonthKolkata, formatMonthShort, formatMonthTick } from './format
 
 export type CashflowRange = '6M' | '12M' | 'FY' | 'All';
 
+export interface CashflowBasis {
+  includeLoans: boolean;
+  includeInsurance: boolean;
+  includeInvestments: boolean;
+}
+
+export const DEFAULT_CASHFLOW_BASIS: CashflowBasis = {
+  includeLoans: true,
+  includeInsurance: true,
+  includeInvestments: false,
+};
+
+export const CASHFLOW_BASIS_STORAGE_KEY = 'wt_cashflow_basis_v1';
+export const CASHFLOW_BASIS_EVENT = 'wt:cashflow-basis-changed';
+
+export interface CashflowOutflowSummary {
+  spent_paise: number;
+  needs_paise?: number;
+  wants_paise?: number;
+  loan_repayment_paise?: number;
+  insurance_paise?: number;
+  invested_paise?: number;
+  excluded_investment_paise?: number;
+  excluded_loan_paise?: number;
+  excluded_other_paise?: number;
+}
+
+export interface CashflowMonthBreakdown {
+  livingPaise: number;
+  needsPaise: number;
+  wantsPaise: number;
+  loanPaise: number;
+  insurancePaise: number;
+  investmentsPaise: number;
+  excludedPaise: number;
+}
+
 export interface CashflowMonthPoint {
   month: string;
   label: string;
@@ -12,11 +49,13 @@ export interface CashflowMonthPoint {
   expensePaise: number;
   savingsPaise: number;
   savingsRatePct: number | null;
+  breakdown?: CashflowMonthBreakdown;
 }
 
 export interface CashflowTrendOptions {
   range?: CashflowRange;
   referenceMonth?: string;
+  breakdownByMonth?: Readonly<Record<string, CashflowMonthBreakdown | undefined>>;
 }
 
 export interface CashflowTrendResult {
@@ -117,6 +156,154 @@ const FIXED_DEPOSIT_CATEGORIES = new Set(['fd', 'rd']);
 function toSafePaise(value: number | null | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return Math.max(0, Math.trunc(value));
+}
+
+/** Extract line-item breakdown metadata from a MoneyFlowSummary-like object. */
+export function summaryToBreakdown(summary: CashflowOutflowSummary): CashflowMonthBreakdown {
+  return {
+    livingPaise: toSafePaise(summary.spent_paise),
+    needsPaise: toSafePaise(summary.needs_paise),
+    wantsPaise: toSafePaise(summary.wants_paise),
+    loanPaise: toSafePaise(summary.loan_repayment_paise),
+    insurancePaise: toSafePaise(summary.insurance_paise),
+    investmentsPaise: toSafePaise(summary.invested_paise),
+    excludedPaise:
+      toSafePaise(summary.excluded_investment_paise) +
+      toSafePaise(summary.excluded_loan_paise) +
+      toSafePaise(summary.excluded_other_paise),
+  };
+}
+
+/** Compute monthly outflow in paise according to the active CashflowBasis toggles. */
+export function computeOutflowPaise(
+  summary: CashflowOutflowSummary,
+  basis: CashflowBasis = DEFAULT_CASHFLOW_BASIS,
+): number {
+  return (
+    toSafePaise(summary.spent_paise) +
+    (basis.includeLoans ? toSafePaise(summary.loan_repayment_paise) : 0) +
+    (basis.includeInsurance ? toSafePaise(summary.insurance_paise) : 0) +
+    (basis.includeInvestments ? toSafePaise(summary.invested_paise) : 0)
+  );
+}
+
+/** Compute monthly outflow in paise directly from a normalized breakdown object. */
+export function computeBreakdownOutflowPaise(
+  breakdown: CashflowMonthBreakdown,
+  basis: CashflowBasis = DEFAULT_CASHFLOW_BASIS,
+): number {
+  return (
+    toSafePaise(breakdown.livingPaise) +
+    (basis.includeLoans ? toSafePaise(breakdown.loanPaise) : 0) +
+    (basis.includeInsurance ? toSafePaise(breakdown.insurancePaise) : 0) +
+    (basis.includeInvestments ? toSafePaise(breakdown.investmentsPaise) : 0)
+  );
+}
+
+/** Return true if the given basis matches the default (Living + Loan EMIs + Insurance). */
+export function isDefaultCashflowBasis(basis: CashflowBasis): boolean {
+  return (
+    basis.includeLoans === DEFAULT_CASHFLOW_BASIS.includeLoans &&
+    basis.includeInsurance === DEFAULT_CASHFLOW_BASIS.includeInsurance &&
+    basis.includeInvestments === DEFAULT_CASHFLOW_BASIS.includeInvestments
+  );
+}
+
+/** Return semantic labels switched automatically when Investments are included. */
+export function cashflowSavingsLabels(basis: CashflowBasis): {
+  outflowLabel: string;
+  netLabel: string;
+  rateLabel: string;
+  positiveLabel: string;
+} {
+  if (basis.includeInvestments) {
+    return {
+      outflowLabel: 'Outflow',
+      netLabel: 'Free cash',
+      rateLabel: 'Free cash rate',
+      positiveLabel: 'Positive free cash',
+    };
+  }
+  return {
+    outflowLabel: 'Outflow',
+    netLabel: 'Net savings',
+    rateLabel: 'Savings rate',
+    positiveLabel: 'Positive savings',
+  };
+}
+
+/** Return the compact badge label describing the active basis. */
+export function cashflowBasisShortLabel(basis: CashflowBasis): string {
+  const parts = ['Living'];
+  if (basis.includeLoans) parts.push('EMIs');
+  if (basis.includeInsurance) parts.push('Ins.');
+  if (basis.includeInvestments) parts.push('Inv.');
+  return parts.length === 1 ? 'Living only' : parts.join(' + ');
+}
+
+/** Build the live human-readable formula caption for the active CashflowBasis. */
+export function cashflowBasisFormula(basis: CashflowBasis): string {
+  const included: string[] = [];
+  if (basis.includeLoans) included.push('Loan EMIs');
+  if (basis.includeInsurance) included.push('Insurance');
+  if (basis.includeInvestments) included.push('Investments');
+  const outflowTerms =
+    included.length === 0 ? 'Living (Needs + Wants)' : `Living + ${included.join(' + ')}`;
+  const { netLabel } = cashflowSavingsLabels(basis);
+  return `Outflow = ${outflowTerms} · ${netLabel} = Income − Outflow`;
+}
+
+/** Safely parse a JSON string or raw object into a valid CashflowBasis. */
+export function parseCashflowBasis(raw: unknown): CashflowBasis {
+  let candidate: unknown = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return { ...DEFAULT_CASHFLOW_BASIS };
+    try {
+      candidate = JSON.parse(raw);
+    } catch {
+      return { ...DEFAULT_CASHFLOW_BASIS };
+    }
+  }
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return { ...DEFAULT_CASHFLOW_BASIS };
+  }
+  const obj = candidate as Record<string, unknown>;
+  return {
+    includeLoans:
+      typeof obj.includeLoans === 'boolean'
+        ? obj.includeLoans
+        : DEFAULT_CASHFLOW_BASIS.includeLoans,
+    includeInsurance:
+      typeof obj.includeInsurance === 'boolean'
+        ? obj.includeInsurance
+        : DEFAULT_CASHFLOW_BASIS.includeInsurance,
+    includeInvestments:
+      typeof obj.includeInvestments === 'boolean'
+        ? obj.includeInvestments
+        : DEFAULT_CASHFLOW_BASIS.includeInvestments,
+  };
+}
+
+/** Safely load the persisted CashflowBasis from localStorage (never throws in SSR/restricted storage). */
+export function loadCashflowBasis(): CashflowBasis {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { ...DEFAULT_CASHFLOW_BASIS };
+    }
+    return parseCashflowBasis(window.localStorage.getItem(CASHFLOW_BASIS_STORAGE_KEY));
+  } catch {
+    return { ...DEFAULT_CASHFLOW_BASIS };
+  }
+}
+
+/** Safely persist CashflowBasis to localStorage (never throws in SSR/restricted storage). */
+export function saveCashflowBasis(basis: CashflowBasis): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(CASHFLOW_BASIS_STORAGE_KEY, JSON.stringify(basis));
+  } catch {
+    // Ignore storage quota or security errors in restricted browsing contexts.
+  }
 }
 
 function addMonthsToKey(monthKey: string, offset: number): string {
@@ -256,6 +443,7 @@ export function buildCashflowTrend(
       savingsForRate += savingsPaise;
     }
 
+    const breakdown = options?.breakdownByMonth?.[month];
     return {
       month,
       label: formatMonthTick(month),
@@ -263,6 +451,7 @@ export function buildCashflowTrend(
       expensePaise,
       savingsPaise,
       savingsRatePct,
+      ...(breakdown ? { breakdown } : {}),
     };
   });
 

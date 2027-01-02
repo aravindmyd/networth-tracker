@@ -3,13 +3,25 @@ import assert from 'node:assert/strict';
 import {
   buildCashflowTrend,
   buildLoanAmortizationSeries,
+  CASHFLOW_BASIS_STORAGE_KEY,
+  cashflowBasisFormula,
+  cashflowBasisShortLabel,
+  cashflowSavingsLabels,
+  computeBreakdownOutflowPaise,
   computeEmergencyRunway,
+  computeOutflowPaise,
+  DEFAULT_CASHFLOW_BASIS,
   filterCashflowMonths,
   indianFinancialYearMonths,
+  isDefaultCashflowBasis,
   liquidAssetsBreakdown,
   liquidAssetsTotalPaise,
+  loadCashflowBasis,
+  parseCashflowBasis,
   recentMonthKeys,
+  saveCashflowBasis,
   simulateLoanPrepayment,
+  summaryToBreakdown,
 } from '../src/analytics.ts';
 
 test('recentMonthKeys returns chronological YYYY-MM window ending at given month', () => {
@@ -262,4 +274,127 @@ test('simulateLoanPrepayment handles zero interest, full lump sum and non-amorti
   });
   assert.equal(nonAmortizingSeries.nonAmortizing, true);
   assert.equal(nonAmortizingSeries.points.length, 0);
+});
+
+test('cashflow basis defaults, outflow math, formula, and labels work across all combinations', () => {
+  assert.equal(CASHFLOW_BASIS_STORAGE_KEY, 'wt_cashflow_basis_v1');
+  assert.deepEqual(DEFAULT_CASHFLOW_BASIS, {
+    includeLoans: true,
+    includeInsurance: true,
+    includeInvestments: false,
+  });
+  assert.equal(isDefaultCashflowBasis(DEFAULT_CASHFLOW_BASIS), true);
+  assert.equal(
+    isDefaultCashflowBasis({ includeLoans: false, includeInsurance: true, includeInvestments: false }),
+    false,
+  );
+
+  const summary = {
+    spent_paise: 8_800_000,
+    needs_paise: 5_600_000,
+    wants_paise: 3_200_000,
+    loan_repayment_paise: 4_200_000,
+    insurance_paise: 800_000,
+    invested_paise: 5_500_000,
+    excluded_investment_paise: 100_000,
+    excluded_loan_paise: 200_000,
+    excluded_other_paise: 50_000,
+  };
+
+  assert.equal(computeOutflowPaise(summary, DEFAULT_CASHFLOW_BASIS), 13_800_000);
+  assert.equal(
+    computeOutflowPaise(summary, { includeLoans: false, includeInsurance: false, includeInvestments: false }),
+    8_800_000,
+  );
+  assert.equal(
+    computeOutflowPaise(summary, { includeLoans: true, includeInsurance: false, includeInvestments: false }),
+    13_000_000,
+  );
+  assert.equal(
+    computeOutflowPaise(summary, { includeLoans: false, includeInsurance: true, includeInvestments: false }),
+    9_600_000,
+  );
+  assert.equal(
+    computeOutflowPaise(summary, { includeLoans: true, includeInsurance: true, includeInvestments: true }),
+    19_300_000,
+  );
+
+  const breakdown = summaryToBreakdown(summary);
+  assert.deepEqual(breakdown, {
+    livingPaise: 8_800_000,
+    needsPaise: 5_600_000,
+    wantsPaise: 3_200_000,
+    loanPaise: 4_200_000,
+    insurancePaise: 800_000,
+    investmentsPaise: 5_500_000,
+    excludedPaise: 350_000,
+  });
+  assert.equal(computeBreakdownOutflowPaise(breakdown, DEFAULT_CASHFLOW_BASIS), 13_800_000);
+
+  assert.equal(
+    cashflowBasisFormula({ includeLoans: false, includeInsurance: false, includeInvestments: false }),
+    'Outflow = Living (Needs + Wants) · Net savings = Income − Outflow',
+  );
+  assert.equal(
+    cashflowBasisFormula(DEFAULT_CASHFLOW_BASIS),
+    'Outflow = Living + Loan EMIs + Insurance · Net savings = Income − Outflow',
+  );
+  assert.equal(
+    cashflowBasisFormula({ includeLoans: true, includeInsurance: true, includeInvestments: true }),
+    'Outflow = Living + Loan EMIs + Insurance + Investments · Free cash = Income − Outflow',
+  );
+
+  assert.equal(cashflowBasisShortLabel({ includeLoans: false, includeInsurance: false, includeInvestments: false }), 'Living only');
+  assert.equal(cashflowBasisShortLabel(DEFAULT_CASHFLOW_BASIS), 'Living + EMIs + Ins.');
+  assert.equal(cashflowBasisShortLabel({ includeLoans: true, includeInsurance: true, includeInvestments: true }), 'Living + EMIs + Ins. + Inv.');
+
+  assert.deepEqual(cashflowSavingsLabels(DEFAULT_CASHFLOW_BASIS), {
+    outflowLabel: 'Outflow',
+    netLabel: 'Net savings',
+    rateLabel: 'Savings rate',
+    positiveLabel: 'Positive savings',
+  });
+  assert.deepEqual(
+    cashflowSavingsLabels({ includeLoans: true, includeInsurance: true, includeInvestments: true }),
+    {
+      outflowLabel: 'Outflow',
+      netLabel: 'Free cash',
+      rateLabel: 'Free cash rate',
+      positiveLabel: 'Positive free cash',
+    },
+  );
+});
+
+test('parseCashflowBasis and storage helpers handle malformed data and restricted storage safely', () => {
+  assert.deepEqual(parseCashflowBasis(null), DEFAULT_CASHFLOW_BASIS);
+  assert.deepEqual(parseCashflowBasis(''), DEFAULT_CASHFLOW_BASIS);
+  assert.deepEqual(parseCashflowBasis('{not-json'), DEFAULT_CASHFLOW_BASIS);
+  assert.deepEqual(parseCashflowBasis([]), DEFAULT_CASHFLOW_BASIS);
+  assert.deepEqual(
+    parseCashflowBasis(JSON.stringify({ includeLoans: false, includeInsurance: 'bad', includeInvestments: true })),
+    { includeLoans: false, includeInsurance: true, includeInvestments: true },
+  );
+
+  // In Node without window.localStorage, load/save must never throw.
+  assert.deepEqual(loadCashflowBasis(), DEFAULT_CASHFLOW_BASIS);
+  assert.doesNotThrow(() => saveCashflowBasis({ includeLoans: false, includeInsurance: true, includeInvestments: true }));
+
+  const breakdownByMonth = {
+    '2026-10': {
+      livingPaise: 8_800_000,
+      needsPaise: 5_600_000,
+      wantsPaise: 3_200_000,
+      loanPaise: 4_200_000,
+      insurancePaise: 800_000,
+      investmentsPaise: 5_500_000,
+      excludedPaise: 350_000,
+    },
+  };
+  const trend = buildCashflowTrend(
+    ['2026-10'],
+    { '2026-10': 24_500_000 },
+    { '2026-10': 13_800_000 },
+    { range: '12M', breakdownByMonth },
+  );
+  assert.deepEqual(trend.points[0].breakdown, breakdownByMonth['2026-10']);
 });

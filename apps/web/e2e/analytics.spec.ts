@@ -93,8 +93,52 @@ test('analytics hub supports sidebar navigation, interactive cashflow, runway, a
     'href',
     new RegExp(`/expenses\\?month=\\d{4}-\\d{2}`),
   );
+  // Full 6-line reconciliation grid is rendered inside the breakdown drawer.
+  const reconciliation = drawer.getByLabel('Line-item reconciliation');
+  await expect(reconciliation).toBeVisible();
+  await expect(reconciliation).toContainText('Living (Needs + Wants)');
+  await expect(reconciliation).toContainText('Loan EMIs');
+  await expect(reconciliation).toContainText('Insurance');
+  await expect(reconciliation).toContainText('Investments');
+  await expect(reconciliation).toContainText('Excluded');
   await drawer.getByRole('button', { name: 'Close month breakdown' }).click();
   await expect(drawer).toBeHidden();
+
+  // Configurable Cashflow basis chips: defaults, live formula update, Free cash switch, persistence.
+  const basisGroup = cashflowSection.getByRole('group', { name: 'Include in outflow' });
+  await expect(basisGroup).toBeVisible();
+  const livingChip = basisGroup.getByRole('button', { name: 'Living (Needs + Wants)' });
+  const loansChip = basisGroup.getByRole('button', { name: 'Loan EMIs' });
+  const insuranceChip = basisGroup.getByRole('button', { name: 'Insurance' });
+  const investmentsChip = basisGroup.getByRole('button', { name: /Investments/ });
+  await expect(livingChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(livingChip).toHaveAttribute('aria-disabled', 'true');
+  await expect(loansChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(insuranceChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(investmentsChip).toHaveAttribute('aria-pressed', 'false');
+  await expect(cashflowSection).toContainText('Outflow = Living + Loan EMIs + Insurance');
+
+  await loansChip.click();
+  await expect(loansChip).toHaveAttribute('aria-pressed', 'false');
+  await expect(cashflowSection).toContainText('Outflow = Living + Insurance');
+
+  // Persists across reload.
+  await page.reload();
+  const reloadedSection = page.getByRole('region', { name: 'Cashflow & savings' });
+  const reloadedGroup = reloadedSection.getByRole('group', { name: 'Include in outflow' });
+  await expect(reloadedGroup.getByRole('button', { name: 'Loan EMIs' })).toHaveAttribute('aria-pressed', 'false');
+
+  // Toggling Investments switches labels to Free cash / Free cash rate.
+  const reloadedInvestments = reloadedGroup.getByRole('button', { name: /Investments/ });
+  await reloadedInvestments.click();
+  await expect(reloadedInvestments).toHaveAttribute('aria-pressed', 'true');
+  await expect(reloadedSection).toContainText('Free cash = Income − Outflow');
+  await expect(reloadedSection).toContainText('Incl. investments');
+
+  // Reset back to defaults.
+  await reloadedSection.getByRole('button', { name: 'Reset default' }).click();
+  await expect(reloadedGroup.getByRole('button', { name: 'Loan EMIs' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(reloadedGroup.getByRole('button', { name: /Investments/ })).toHaveAttribute('aria-pressed', 'false');
 
   // Runway interactive card toggle between Essential (Needs) / Total spend and 3 / 6 / 9 / 12 target.
   const runwayCard = page.getByRole('region', { name: 'Emergency fund runway' });

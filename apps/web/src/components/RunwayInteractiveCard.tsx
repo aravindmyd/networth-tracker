@@ -17,6 +17,7 @@ export interface RunwayInteractiveCardProps {
   assets: ReadonlyArray<LiquidAssetInput>;
   avgTotalExpensePaise: number;
   avgEssentialExpensePaise: number;
+  avgFixedObligationsPaise?: number;
   windowMonths?: 3 | 6 | 12;
   onChangeWindowMonths?: (months: 3 | 6 | 12) => void;
   title?: string;
@@ -30,6 +31,7 @@ export function RunwayInteractiveCard({
   assets,
   avgTotalExpensePaise,
   avgEssentialExpensePaise,
+  avgFixedObligationsPaise = 0,
   windowMonths = 6,
   onChangeWindowMonths,
   title = 'Emergency fund runway',
@@ -39,15 +41,20 @@ export function RunwayInteractiveCard({
   footerLinkLabel,
 }: RunwayInteractiveCardProps) {
   const hasEssentialData = avgEssentialExpensePaise > 0;
+  const hasObligations = avgFixedObligationsPaise > 0;
   const [basis, setBasis] = useState<RunwayBasis>(hasEssentialData ? 'essential' : 'total');
+  const [includeObligations, setIncludeObligations] = useState(true);
   const [targetMonths, setTargetMonths] = useState<RunwayTargetMonths>(6);
   const [excludeFds, setExcludeFds] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   const effectiveBasis: RunwayBasis =
     basis === 'essential' && !hasEssentialData ? 'total' : basis;
-  const activeAvgExpensePaise =
+  const baseAvgExpensePaise =
     effectiveBasis === 'essential' ? avgEssentialExpensePaise : avgTotalExpensePaise;
+  const appliedObligationsPaise =
+    includeObligations && hasObligations ? avgFixedObligationsPaise : 0;
+  const activeAvgExpensePaise = baseAvgExpensePaise + appliedObligationsPaise;
 
   const breakdown = useMemo(
     () => liquidAssetsBreakdown(assets, { excludeFixedDeposits: excludeFds }),
@@ -92,7 +99,7 @@ export function RunwayInteractiveCard({
           </div>
           <p className="anl-card-sub">
             {runway.months !== null
-              ? `${formatInrSummary(breakdown.totalPaise)} liquid divided by ${formatInrSummary(activeAvgExpensePaise)}/mo ${effectiveBasis === 'essential' ? 'essential' : 'total'} spend (${windowMonths}M avg).`
+              ? `${formatInrSummary(breakdown.totalPaise)} liquid divided by ${formatInrSummary(activeAvgExpensePaise)}/mo (${effectiveBasis === 'essential' ? 'Needs' : 'Living'}${appliedObligationsPaise > 0 ? ` + EMIs & Insurance ${formatInrSummary(appliedObligationsPaise)}` : ''}, ${windowMonths}M avg).`
               : `Active liquid assets total ${formatInrSummary(breakdown.totalPaise)}.`}
           </p>
         </div>
@@ -142,6 +149,17 @@ export function RunwayInteractiveCard({
             </button>
           ))}
         </div>
+
+        {hasObligations && (
+          <button
+            type="button"
+            className="anl-toggle-btn"
+            aria-pressed={includeObligations}
+            onClick={() => setIncludeObligations((v) => !v)}
+          >
+            {includeObligations ? '✓ ' : '+ '}Fixed obligations (EMIs + Insurance)
+          </button>
+        )}
 
         {variant === 'full' && onChangeWindowMonths && (
           <div className="anl-seg" role="group" aria-label="Trailing spend average window">

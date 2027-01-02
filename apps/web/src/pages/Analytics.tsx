@@ -4,10 +4,15 @@ import { api, type Asset, type Loan, type MoneyFlowSummary, type Snapshot } from
 import {
   buildCashflowTrend,
   buildLoanAmortizationSeries,
+  cashflowBasisShortLabel,
+  cashflowSavingsLabels,
   computeEmergencyRunway,
+  computeOutflowPaise,
   filterCashflowMonths,
   liquidAssetsTotalPaise,
   recentMonthKeys,
+  summaryToBreakdown,
+  type CashflowMonthBreakdown,
   type CashflowRange,
 } from '../analytics';
 import { CashflowBarChart } from '../components/CashflowBarChart';
@@ -17,6 +22,7 @@ import { PrepaymentCurveChart, type PrepaymentLoanOption } from '../components/P
 import { RunwayInteractiveCard } from '../components/RunwayInteractiveCard';
 import { EmptyState, ErrorBlock, Loading } from '../components/ui';
 import { useApi } from '../useApi';
+import { useCashflowBasis } from '../useCashflowBasis';
 import { currentMonthKolkata, formatCompact, formatInrSummary, formatMonth, formatMonthShort } from '../format';
 import { unitemizedIncomeRows } from '../income';
 import { assetClassLabel, type AssetClass } from '../labels';
@@ -61,6 +67,12 @@ export default function AnalyticsPage() {
   const [runwayWindow, setRunwayWindow] = useState<3 | 6 | 12>(6);
   const [selectedLoanId, setSelectedLoanId] = useState<number | null>(null);
   const [nwRange, setNwRange] = useState<CashflowRange>('12M');
+  const { basis: cashflowBasis, setBasis: setCashflowBasis } = useCashflowBasis();
+  const cashflowLabels = useMemo(() => cashflowSavingsLabels(cashflowBasis), [cashflowBasis]);
+  const cashflowBasisLabel = useMemo(
+    () => cashflowBasisShortLabel(cashflowBasis),
+    [cashflowBasis],
+  );
 
   const {
     data: coreData,
@@ -108,10 +120,20 @@ export default function AnalyticsPage() {
     return map;
   }, [coreData?.summaries]);
 
-  const { incomeByMonth, expenseByMonth, needsByMonth } = useMemo(() => {
+  const {
+    incomeByMonth,
+    expenseByMonth,
+    livingByMonth,
+    needsByMonth,
+    obligationsByMonth,
+    breakdownByMonth,
+  } = useMemo(() => {
     const inc: Record<string, number> = {};
     const exp: Record<string, number> = {};
+    const living: Record<string, number> = {};
     const needs: Record<string, number> = {};
+    const obligations: Record<string, number> = {};
+    const breakdowns: Record<string, CashflowMonthBreakdown> = {};
     const allEntries = coreData?.incomeEntries ?? [];
     const allRows = coreData?.incomeRows ?? [];
     const scopedEntries = ownerParam
@@ -123,8 +145,19 @@ export default function AnalyticsPage() {
 
     for (const month of cashflowMonths) {
       const summary = summaryByMonth[month];
-      exp[month] = summary ? summary.spent_paise : 0;
-      needs[month] = summary ? summary.needs_paise : 0;
+      if (summary) {
+        exp[month] = computeOutflowPaise(summary, cashflowBasis);
+        living[month] = summary.spent_paise;
+        needs[month] = summary.needs_paise;
+        obligations[month] =
+          (summary.loan_repayment_paise ?? 0) + (summary.insurance_paise ?? 0);
+        breakdowns[month] = summaryToBreakdown(summary);
+      } else {
+        exp[month] = 0;
+        living[month] = 0;
+        needs[month] = 0;
+        obligations[month] = 0;
+      }
 
       const mEntries = scopedEntries.filter((e) => e.month === month);
       const mRows = scopedRows.filter((r) => r.month === month);
@@ -133,12 +166,30 @@ export default function AnalyticsPage() {
         mEntries.reduce((s, e) => s + e.amount_paise, 0) +
         legacy.reduce((s, r) => s + r.take_home_paise, 0);
     }
-    return { incomeByMonth: inc, expenseByMonth: exp, needsByMonth: needs };
-  }, [coreData?.incomeEntries, coreData?.incomeRows, cashflowMonths, summaryByMonth, ownerParam]);
+    return {
+      incomeByMonth: inc,
+      expenseByMonth: exp,
+      livingByMonth: living,
+      needsByMonth: needs,
+      obligationsByMonth: obligations,
+      breakdownByMonth: breakdowns,
+    };
+  }, [
+    coreData?.incomeEntries,
+    coreData?.incomeRows,
+    cashflowMonths,
+    summaryByMonth,
+    ownerParam,
+    cashflowBasis,
+  ]);
 
   const trend12M = useMemo(
-    () => buildCashflowTrend(cashflowMonths, incomeByMonth, expenseByMonth, { range: '12M' }),
-    [cashflowMonths, incomeByMonth, expenseByMonth],
+    () =>
+      buildCashflowTrend(cashflowMonths, incomeByMonth, expenseByMonth, {
+        range: '12M',
+        breakdownByMonth,
+      }),
+    [cashflowMonths, incomeByMonth, expenseByMonth, breakdownByMonth],
   );
 
   const latestCashflow = trend12M.points[trend12M.points.length - 1] ?? null;
@@ -149,30 +200,41 @@ export default function AnalyticsPage() {
       ? latestCashflow.savingsPaise - previousCashflow.savingsPaise
       : null;
 
-  const { avgTotalRunwaySpendPaise, avgEssentialRunwaySpendPaise } = useMemo(() => {
+  const {
+    avgTotalRunwaySpendPaise,
+    avgEssentialRunwaySpendPaise,
+    avgFixedObligationsPaise,
+  } = useMemo(() => {
     const windowKeys = recentMonthKeys(currentMonth, runwayWindow);
-    const totalTrend = buildCashflowTrend(windowKeys, {}, expenseByMonth);
+    const totalTrend = buildCashflowTrend(windowKeys, {}, livingByMonth);
     const essentialTrend = buildCashflowTrend(windowKeys, {}, needsByMonth);
+    const obligationsTrend = buildCashflowTrend(windowKeys, {}, obligationsByMonth);
     return {
       avgTotalRunwaySpendPaise: totalTrend.avgMonthlyExpensePaise,
       avgEssentialRunwaySpendPaise: essentialTrend.avgMonthlyExpensePaise,
+      avgFixedObligationsPaise: obligationsTrend.avgMonthlyExpensePaise,
     };
-  }, [currentMonth, runwayWindow, expenseByMonth, needsByMonth]);
+  }, [currentMonth, runwayWindow, livingByMonth, needsByMonth, obligationsByMonth]);
 
   const liquidTotalPaise = useMemo(() => liquidAssetsTotalPaise(assets), [assets]);
   const runwaySummary = useMemo(
     () =>
       computeEmergencyRunway(
         liquidTotalPaise,
-        avgEssentialRunwaySpendPaise > 0
+        (avgEssentialRunwaySpendPaise > 0
           ? avgEssentialRunwaySpendPaise
-          : avgTotalRunwaySpendPaise,
+          : avgTotalRunwaySpendPaise) + avgFixedObligationsPaise,
         {
           targetMonths: 6,
           basis: avgEssentialRunwaySpendPaise > 0 ? 'essential' : 'total',
         },
       ),
-    [liquidTotalPaise, avgEssentialRunwaySpendPaise, avgTotalRunwaySpendPaise],
+    [
+      liquidTotalPaise,
+      avgEssentialRunwaySpendPaise,
+      avgTotalRunwaySpendPaise,
+      avgFixedObligationsPaise,
+    ],
   );
 
   const simulatableLoans: PrepaymentLoanOption[] = useMemo(
@@ -318,7 +380,12 @@ export default function AnalyticsPage() {
             <>
               <div className="anl-kpi-strip">
                 <div className="anl-kpi-tile">
-                  <span className="anl-kpi-label">Net savings (this month)</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <span className="anl-kpi-label">{cashflowLabels.netLabel} (this month)</span>
+                    {cashflowBasis.includeInvestments && (
+                      <span className="anl-basis-badge is-warning">Incl. investments</span>
+                    )}
+                  </div>
                   <span
                     className={`anl-kpi-value fig${
                       (latestCashflow?.savingsPaise ?? 0) < 0 ? ' is-neg' : ' is-pos'
@@ -328,13 +395,13 @@ export default function AnalyticsPage() {
                   </span>
                   <span className="anl-kpi-sub">
                     {savingsDelta !== null
-                      ? `${savingsDelta >= 0 ? '+' : ''}${formatCompact(savingsDelta)} vs prior month`
-                      : formatMonth(currentMonth)}
+                      ? `${savingsDelta >= 0 ? '+' : ''}${formatCompact(savingsDelta)} vs prior month · ${cashflowBasisLabel}`
+                      : `${formatMonth(currentMonth)} · ${cashflowBasisLabel}`}
                   </span>
                 </div>
 
                 <div className="anl-kpi-tile">
-                  <span className="anl-kpi-label">Savings rate (latest)</span>
+                  <span className="anl-kpi-label">{cashflowLabels.rateLabel} (latest)</span>
                   <span className="anl-kpi-value fig">
                     {latestCashflow?.savingsRatePct !== null &&
                     latestCashflow?.savingsRatePct !== undefined
@@ -379,6 +446,9 @@ export default function AnalyticsPage() {
                 months={cashflowMonths}
                 incomeByMonth={incomeByMonth}
                 expenseByMonth={expenseByMonth}
+                breakdownByMonth={breakdownByMonth}
+                basis={cashflowBasis}
+                onChangeBasis={setCashflowBasis}
                 title="Cashflow & savings"
                 defaultRange="12M"
                 referenceMonth={currentMonth}
@@ -391,6 +461,7 @@ export default function AnalyticsPage() {
                   assets={assets}
                   avgTotalExpensePaise={avgTotalRunwaySpendPaise}
                   avgEssentialExpensePaise={avgEssentialRunwaySpendPaise}
+                  avgFixedObligationsPaise={avgFixedObligationsPaise}
                   windowMonths={runwayWindow}
                   variant="compact"
                   footerLinkTo="/analytics?tab=runway"
@@ -431,6 +502,9 @@ export default function AnalyticsPage() {
                 months={cashflowMonths}
                 incomeByMonth={incomeByMonth}
                 expenseByMonth={expenseByMonth}
+                breakdownByMonth={breakdownByMonth}
+                basis={cashflowBasis}
+                onChangeBasis={setCashflowBasis}
                 title="Cashflow & savings"
                 defaultRange="12M"
                 referenceMonth={currentMonth}
@@ -468,7 +542,7 @@ export default function AnalyticsPage() {
                   <div className="anl-card-head">
                     <div className="anl-card-title-group">
                       <h2 className="anl-card-title serif">Monthly ledger</h2>
-                      <p className="anl-card-sub">Last 6 months of income, expenses, and savings.</p>
+                      <p className="anl-card-sub">Last 6 months ({cashflowBasisLabel}).</p>
                     </div>
                   </div>
                   <div className="anl-table-wrap">
@@ -477,8 +551,8 @@ export default function AnalyticsPage() {
                         <tr>
                           <th>Month</th>
                           <th className="num">Income</th>
-                          <th className="num">Expenses</th>
-                          <th className="num">Savings</th>
+                          <th className="num">Outflow</th>
+                          <th className="num">{cashflowLabels.netLabel}</th>
                           <th className="num">Rate</th>
                         </tr>
                       </thead>
@@ -514,6 +588,7 @@ export default function AnalyticsPage() {
               assets={assets}
               avgTotalExpensePaise={avgTotalRunwaySpendPaise}
               avgEssentialExpensePaise={avgEssentialRunwaySpendPaise}
+              avgFixedObligationsPaise={avgFixedObligationsPaise}
               windowMonths={runwayWindow}
               onChangeWindowMonths={setRunwayWindow}
               title="Emergency fund runway"
