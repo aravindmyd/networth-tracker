@@ -205,7 +205,7 @@ async def get_slm_config(
     resolved = await slm_parser_service.resolve_slm_settings(
         session, user.household_id, settings
     )
-    return resolved.to_public_out()
+    return resolved.to_public_out(settings)
 
 
 @router.put("/slm/config", response_model=SlmConfigOut)
@@ -242,6 +242,7 @@ async def save_slm_config(
         )
         session.add(row)
     else:
+        endpoint_changed = row.base_url != base_url or row.model != model
         row.enabled = payload.enabled
         row.base_url = base_url
         row.model = model
@@ -249,12 +250,14 @@ async def save_slm_config(
             row.api_key_enc = encrypt_slm_api_key(submitted_key, settings.secret_key)
         row.timeout_seconds = float(payload.timeout_seconds)
         row.updated_at = datetime.now(UTC)
+        if endpoint_changed:
+            slm_parser_service.clear_slm_status_record(settings)
 
     await session.commit()
     resolved = await slm_parser_service.resolve_slm_settings(
         session, user.household_id, settings
     )
-    return resolved.to_public_out()
+    return resolved.to_public_out(settings)
 
 
 @router.delete("/slm/config", response_model=SlmConfigOut)
@@ -270,10 +273,11 @@ async def delete_slm_config(
     if row is not None:
         await session.delete(row)
         await session.commit()
+    slm_parser_service.clear_slm_status_record(settings)
     resolved = await slm_parser_service.resolve_slm_settings(
         session, user.household_id, settings
     )
-    return resolved.to_public_out()
+    return resolved.to_public_out(settings)
 
 
 @router.post("/slm/test", response_model=SlmTestOut)
@@ -308,7 +312,22 @@ async def test_slm_config(
         api_key=api_key,
         timeout_seconds=timeout_seconds,
     )
-    return await slm_parser_service.test_slm_connection(candidate)
+    result = await slm_parser_service.test_slm_connection(candidate)
+    if result.ok:
+        slm_parser_service.write_slm_status_record(
+            settings,
+            last_status="ok",
+            last_latency_ms=result.latency_ms,
+            last_error=None,
+        )
+    else:
+        slm_parser_service.write_slm_status_record(
+            settings,
+            last_status="error",
+            last_latency_ms=None,
+            last_error=result.error,
+        )
+    return result
 
 
 @router.post("/poll", response_model=IngestPollOut)

@@ -12559,6 +12559,50 @@
             "title": "Has Api Key",
             "type": "boolean"
           },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Latency Ms"
+          },
+          "last_status": {
+            "default": "never",
+            "enum": [
+              "ok",
+              "error",
+              "never"
+            ],
+            "title": "Last Status",
+            "type": "string"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          },
           "model": {
             "default": "qwen2.5:1.5b",
             "title": "Model",

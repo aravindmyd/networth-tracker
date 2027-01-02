@@ -7,14 +7,18 @@ JSON in Python before returning a ParsedTransaction. Uses existing httpx and std
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
 import re
+import tempfile
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -46,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_SLM_INPUT_CHARS = 2000
 _MAX_ERROR_LENGTH = 200
+_STATUS_FILENAME = "slm_ingest_status.json"
 _ALLOWED_PAYMENT_METHODS: frozenset[str] = frozenset(
     {"upi", "credit_card", "debit_card", "bank_transfer", "cash", "other"}
 )
@@ -94,7 +99,21 @@ class ResolvedSlmConfig:
     def configured(self) -> bool:
         return bool(self.base_url and self.model)
 
-    def to_public_out(self) -> SlmConfigOut:
+    def to_public_out(self, settings: Settings | None = None) -> SlmConfigOut:
+        record = read_slm_status_record(settings) if settings is not None else {}
+        raw_status = record.get("last_status")
+        last_status: Literal["ok", "error", "never"] = (
+            raw_status if raw_status in ("ok", "error", "never") else "never"
+        )
+        raw_latency = record.get("last_latency_ms")
+        last_latency_ms = int(raw_latency) if isinstance(raw_latency, (int, float)) else None
+        raw_error = record.get("last_error")
+        last_error = raw_error if isinstance(raw_error, str) and raw_error else None
+        raw_tested = record.get("last_tested_at")
+        last_tested_at: datetime | None = None
+        if isinstance(raw_tested, str) and raw_tested:
+            with contextlib.suppress(ValueError):
+                last_tested_at = datetime.fromisoformat(raw_tested)
         return SlmConfigOut(
             source=self.source,
             enabled=self.enabled,
@@ -103,7 +122,60 @@ class ResolvedSlmConfig:
             has_api_key=bool(self.api_key),
             timeout_seconds=self.timeout_seconds,
             updated_at=self.updated_at,
+            last_status=last_status,
+            last_latency_ms=last_latency_ms,
+            last_error=last_error,
+            last_tested_at=last_tested_at,
         )
+
+
+def _status_file_path(settings: Settings) -> Path:
+    uploads_path = Path(settings.uploads_dir).expanduser()
+    parent = uploads_path.parent if uploads_path.name else uploads_path
+    return parent / _STATUS_FILENAME
+
+
+def read_slm_status_record(settings: Settings) -> dict[str, Any]:
+    path = _status_file_path(settings)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_slm_status_record(
+    settings: Settings,
+    *,
+    last_status: Literal["ok", "error", "never"],
+    last_latency_ms: int | None = None,
+    last_error: str | None = None,
+    last_tested_at: datetime | None = None,
+) -> None:
+    path = _status_file_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "last_status": last_status,
+        "last_latency_ms": int(last_latency_ms) if last_latency_ms is not None else None,
+        "last_error": last_error,
+        "last_tested_at": (last_tested_at or datetime.now(UTC)).isoformat(),
+    }
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".slm_status_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp_name, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+
+
+def clear_slm_status_record(settings: Settings) -> None:
+    path = _status_file_path(settings)
+    with contextlib.suppress(OSError):
+        path.unlink()
 
 
 def validate_slm_base_url(url: str) -> str:

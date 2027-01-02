@@ -4374,6 +4374,17 @@ export interface SlmConfigOut {
    * @default false
    */
   has_api_key?: boolean;
+  /** Last Error */
+  last_error?: string | null;
+  /** Last Latency Ms */
+  last_latency_ms?: number | null;
+  /**
+   * Last Status
+   * @default "never"
+   */
+  last_status?: "ok" | "error" | "never";
+  /** Last Tested At */
+  last_tested_at?: string | null;
   /**
    * Model
    * @default "qwen2.5:1.5b"

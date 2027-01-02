@@ -2238,6 +2238,10 @@ class SlmConfigOut(BaseModel):
     has_api_key: bool = False
     timeout_seconds: float = 15.0
     updated_at: datetime | None = None
+    last_status: Literal["ok", "error", "never"] = "never"
+    last_latency_ms: int | None = None
+    last_error: str | None = None
+    last_tested_at: datetime | None = None
 
 
 class SlmConfigUpsert(BaseModel):

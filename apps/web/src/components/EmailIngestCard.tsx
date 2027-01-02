@@ -171,6 +171,13 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
     setSlmApiKey('');
     setSlmTimeout(String(cfg.timeout_seconds ?? 15));
     setSlmEnabled(Boolean(cfg.enabled));
+    if (cfg.last_status === 'ok') {
+      setSlmHealth({ kind: 'ok', latencyMs: cfg.last_latency_ms ?? 0 });
+    } else if (cfg.last_status === 'error') {
+      setSlmHealth({ kind: 'error', error: cfg.last_error || 'Last model test failed.' });
+    } else {
+      setSlmHealth({ kind: 'idle' });
+    }
   }
 
   function applyConfigToForm(cfg: ImapConfig) {
