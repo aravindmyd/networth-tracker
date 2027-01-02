@@ -1011,25 +1011,27 @@ export function Layout() {
 
       {searchOpen && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />}
 
-      <button
-        ref={quickAddFabRef}
-        type="button"
-        className="quick-add-fab"
-        aria-label="Quick add"
-        aria-haspopup="dialog"
-        aria-expanded={quickAddOpen}
-        onClick={() => {
-          setNotifOpen(false);
-          setUserMenuOpen(false);
-          setMoreOpen(false);
-          setAddOpen(false);
-          setSearchOpen(false);
-          quickAddTriggerRef.current = quickAddFabRef.current;
-          setQuickAddOpen(true);
-        }}
-      >
-        <IconPlus size={22} />
-      </button>
+      {!location.pathname.startsWith('/expenses') && (
+        <button
+          ref={quickAddFabRef}
+          type="button"
+          className="quick-add-fab"
+          aria-label="Quick add"
+          aria-haspopup="dialog"
+          aria-expanded={quickAddOpen}
+          onClick={() => {
+            setNotifOpen(false);
+            setUserMenuOpen(false);
+            setMoreOpen(false);
+            setAddOpen(false);
+            setSearchOpen(false);
+            quickAddTriggerRef.current = quickAddFabRef.current;
+            setQuickAddOpen(true);
+          }}
+        >
+          <IconPlus size={22} />
+        </button>
+      )}
 
       <QuickAddSheet
         open={quickAddOpen}
