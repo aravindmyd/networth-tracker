@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   api,
+  errorMessage,
   type Asset,
   type CustomView,
   type Loan,
@@ -212,7 +213,14 @@ export default function DashboardPage() {
 
       {loading && !data && <Loading label="Loading your wealth…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
-      {data && <DashboardContent data={data} viewingOwner={owner} viewingView={view} />}
+      {data && (
+        <DashboardContent
+          data={data}
+          viewingOwner={owner}
+          viewingView={view}
+          onReload={reload}
+        />
+      )}
     </div>
   );
 }
@@ -221,18 +229,44 @@ function DashboardContent({
   data,
   viewingOwner,
   viewingView,
+  onReload,
 }: {
   data: DashboardData;
   viewingOwner: string | null;
   viewingView: CustomView | null;
+  onReload: () => void;
 }) {
   const navigate = useNavigate();
   const [legendHoverId, setLegendHoverId] = useState<string | null>(null);
   const [legendFocusId, setLegendFocusId] = useState<string | null>(null);
+  const [recordingSnapshot, setRecordingSnapshot] = useState(false);
+  const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const externalActiveId = legendHoverId ?? legendFocusId;
   const { networth: nw, activeLoans, assets, history } = data;
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
   const currentMonth = currentMonthKolkata();
+
+  useEffect(() => {
+    setSnapshotNotice(null);
+    setSnapshotError(null);
+  }, [viewingOwner, viewingView?.id]);
+
+  async function handleRecordSnapshot() {
+    if (recordingSnapshot) return;
+    setRecordingSnapshot(true);
+    setSnapshotNotice(null);
+    setSnapshotError(null);
+    try {
+      await api.createSnapshot({ month: currentMonth });
+      setSnapshotNotice(`Snapshot recorded for ${formatMonth(currentMonth)}.`);
+      onReload();
+    } catch (err) {
+      setSnapshotError(errorMessage(err));
+    } finally {
+      setRecordingSnapshot(false);
+    }
+  }
   // Compare today's live figures with the latest snapshot from a completed month. The
   // month-end job saves the current month's snapshot; the previous month remains the baseline.
   const baseline =
@@ -427,45 +461,83 @@ function DashboardContent({
         />
       </div>
 
-      <p className="dash-compare-note">
-        {baseline ? (
-          viewLabel ? (
+      <div className="dash-compare-note">
+        <p className="dash-compare-text">
+          {baseline ? (
+            viewLabel ? (
+              <>
+                Compared with the {formatMonth(baseline.month)} month-end snapshot for {viewLabel}.
+                Snapshots save automatically on the last day of each month (23:55 IST).{' '}
+                <Link to="/history" className="lnk">
+                  View history
+                </Link>
+              </>
+            ) : (
+              <>
+                Compared with the {formatMonth(baseline.month)} month-end snapshot. Snapshots save
+                automatically on the last day of each month (23:55 IST).{' '}
+                <Link to="/history" className="lnk">
+                  View history
+                </Link>
+              </>
+            )
+          ) : viewLabel ? (
             <>
-              Compared with the {formatMonth(baseline.month)} month-end snapshot for {viewLabel}.
-              Snapshots save automatically on the last day of each month (23:55 IST).{' '}
+              No previous month snapshot for {viewLabel} yet. Snapshots save automatically at
+              month-end (23:55 IST).{' '}
+              <button
+                type="button"
+                className="btn-link dash-compare-action"
+                onClick={handleRecordSnapshot}
+                disabled={recordingSnapshot}
+              >
+                {recordingSnapshot ? 'Recording…' : 'Record snapshot'}
+              </button>{' '}
+              or open{' '}
               <Link to="/history" className="lnk">
-                View history
+                History
               </Link>
+              .
             </>
           ) : (
             <>
-              Compared with the {formatMonth(baseline.month)} month-end snapshot. Snapshots save
-              automatically on the last day of each month (23:55 IST).{' '}
+              No previous month snapshot yet. Snapshots save automatically on the last day of each
+              month (23:55 IST).{' '}
+              <button
+                type="button"
+                className="btn-link dash-compare-action"
+                onClick={handleRecordSnapshot}
+                disabled={recordingSnapshot}
+              >
+                {recordingSnapshot ? 'Recording…' : 'Record snapshot'}
+              </button>{' '}
+              or open{' '}
               <Link to="/history" className="lnk">
-                View history
+                History
               </Link>
+              .
             </>
-          )
-        ) : viewLabel ? (
-          <>
-            No previous month snapshot for {viewLabel} yet. Snapshots save automatically at
-            month-end (23:55 IST), or record one in{' '}
-            <Link to="/history" className="lnk">
-              History
-            </Link>
-            .
-          </>
-        ) : (
-          <>
-            No previous month snapshot yet. Snapshots save automatically on the last day of each
-            month (23:55 IST), or record one in{' '}
-            <Link to="/history" className="lnk">
-              History
-            </Link>
-            .
-          </>
+          )}
+        </p>
+        {snapshotNotice && (
+          <p className="dash-compare-status is-success" role="status">
+            {snapshotNotice}
+          </p>
         )}
-      </p>
+        {snapshotError && (
+          <p className="dash-compare-status is-error" role="alert">
+            Could not record snapshot: {snapshotError}{' '}
+            <button
+              type="button"
+              className="btn-link dash-compare-action"
+              onClick={handleRecordSnapshot}
+              disabled={recordingSnapshot}
+            >
+              Retry
+            </button>
+          </p>
+        )}
+      </div>
 
       <div className="dash-grid">
         <section className="card allocation-card" aria-label="Asset allocation">

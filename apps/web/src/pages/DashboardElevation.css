@@ -102,6 +102,48 @@
   line-height: 1.45;
 }
 
+.dashboard-page .dash-compare-text {
+  margin: 0;
+}
+
+.dashboard-page .dash-compare-action {
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.dashboard-page .dash-compare-action:hover:not(:disabled) {
+  color: var(--primary-dark);
+  text-decoration: underline;
+}
+
+.dashboard-page .dash-compare-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.dashboard-page .dash-compare-action:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.dashboard-page .dash-compare-status {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.dashboard-page .dash-compare-status.is-success {
+  color: var(--positive);
+}
+
+.dashboard-page .dash-compare-status.is-error {
+  color: var(--negative);
+}
+
 /* Balanced summary cards */
 .dashboard-page .dash-grid {
   gap: var(--space-4);
@@ -245,5 +287,10 @@
 
   .dashboard-page .dash-grid .card-head {
     margin-bottom: var(--space-2);
+  }
+
+  .dashboard-page .dash-compare-action {
+    min-height: 40px;
+    padding: 0 2px;
   }
 }
