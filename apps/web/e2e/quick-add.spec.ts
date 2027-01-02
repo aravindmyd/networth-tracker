@@ -109,30 +109,29 @@ test('global quick-add creates expense, income, and valuation on desktop', async
   expect(updated?.current_value_paise).toBe(15_000_000);
 });
 
-test('mobile quick-add FAB is thumb-reachable above bottom nav and closes on Escape', async ({ page }) => {
+test('mobile quick-add opens from bottom-nav + Add without duplicate FAB and closes on Escape', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await assertNoHorizontalOverflow(page, 'mobile dashboard with quick add FAB');
+  await assertNoHorizontalOverflow(page, 'mobile dashboard with bottom-nav quick add');
 
   const fab = page.locator('.quick-add-fab');
+  await expect(fab).toHaveCount(0);
+
   const mnav = page.locator('.mnav');
-  await expect(fab).toBeVisible();
+  const mnavAddBtn = page.locator('.mnav-add-btn');
   await expect(mnav).toBeVisible();
+  await expect(mnavAddBtn).toBeVisible();
 
-  const fabBox = await fab.boundingBox();
-  const mnavBox = await mnav.boundingBox();
-  expect(fabBox).not.toBeNull();
-  expect(mnavBox).not.toBeNull();
-  expect(fabBox!.width).toBeGreaterThanOrEqual(48);
-  expect(fabBox!.height).toBeGreaterThanOrEqual(48);
-  expect(fabBox!.y + fabBox!.height).toBeLessThan(mnavBox!.y);
+  await mnavAddBtn.click();
+  const addSheet = page.getByRole('dialog', { name: 'Add new' });
+  await expect(addSheet).toBeVisible();
+  await addSheet.getByRole('button', { name: /Quick add/i }).click();
 
-  await fab.click();
   const dialog = page.getByRole('dialog', { name: 'Quick add' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('tab')).toHaveCount(3);
 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(fab).toBeFocused();
+  await expect(mnavAddBtn).toBeFocused();
 });

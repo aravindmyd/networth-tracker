@@ -1432,20 +1432,43 @@ export default function CreditCardsPage() {
                   <div className="cc-sort-toolbar cc-mobile-sort">
                     <label className="cc-sort-field" htmlFor="cc-bill-sort">
                       <span>Sort bills</span>
-                      <select
-                        id="cc-bill-sort"
-                        className="input"
-                        value={billSortOptionValue(billSort)}
-                        onChange={(event) =>
-                          setBillSort(billSortFromOption(event.target.value))
-                        }
-                      >
-                        {BILL_SORT_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="cc-sort-control">
+                        <select
+                          id="cc-bill-sort"
+                          className="input"
+                          value={billSortOptionValue(billSort)}
+                          onChange={(event) =>
+                            setBillSort(billSortFromOption(event.target.value))
+                          }
+                        >
+                          {BILL_SORT_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm loans-sort-dir-btn cc-sort-dir-btn"
+                          disabled={!billSort}
+                          aria-label={
+                            billSort
+                              ? `Sort direction: ${billSort.direction === 'asc' ? 'ascending' : 'descending'}. Toggle direction.`
+                              : 'Sort direction: default order. Choose a sort field to toggle direction.'
+                          }
+                          onClick={() => {
+                            if (!billSort) return;
+                            setBillSort({
+                              ...billSort,
+                              direction: billSort.direction === 'asc' ? 'desc' : 'asc',
+                            });
+                          }}
+                        >
+                          <span aria-hidden="true">
+                            {billSort?.direction === 'desc' ? '▼' : '▲'}
+                          </span>
+                        </button>
+                      </div>
                     </label>
                     {billSort && (
                       <button

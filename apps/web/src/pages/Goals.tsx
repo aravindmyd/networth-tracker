@@ -585,7 +585,9 @@ export default function GoalsPage() {
               <EmptyState
                 title={status === 'active' ? 'No active goals yet' : `No ${status} goals`}
                 action={
-                  status === 'active' ? { label: 'Add goal', onClick: openCreate } : undefined
+                  status === 'active'
+                    ? { label: 'Add goal', onClick: openCreate, variant: 'secondary' }
+                    : undefined
                 }
                 secondaryAction={
                   status !== 'active'

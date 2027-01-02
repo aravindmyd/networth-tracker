@@ -301,6 +301,7 @@ export interface EmptyStateAction {
   label: string;
   onClick?: () => void;
   to?: string;
+  variant?: 'primary' | 'secondary';
 }
 
 function EmptyStateActionControl({
@@ -310,7 +311,12 @@ function EmptyStateActionControl({
   action: EmptyStateAction;
   variant: 'primary' | 'secondary';
 }) {
-  const className = variant === 'primary' ? 'btn' : 'lnk-btn';
+  const className =
+    action.variant === 'secondary'
+      ? 'btn-outline'
+      : variant === 'primary'
+        ? 'btn'
+        : 'lnk-btn';
   if (action.to) {
     return (
       <Link to={action.to} className={className}>

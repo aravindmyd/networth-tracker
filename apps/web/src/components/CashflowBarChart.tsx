@@ -791,26 +791,6 @@ export function CashflowBarChart({
                     x2={plotRight}
                     y2={yFor(avgValue)}
                   />
-                  {!compact && (
-                    <g>
-                      <rect
-                        className="anl-avg-tag"
-                        x={plotRight - Math.max(76, avgLabel.length * 6.4 + 12)}
-                        y={Math.max(plotTop, yFor(avgValue) - 20)}
-                        width={Math.max(76, avgLabel.length * 6.4 + 12)}
-                        height={18}
-                        rx={9}
-                      />
-                      <text
-                        className="anl-avg-label"
-                        x={plotRight - Math.max(76, avgLabel.length * 6.4 + 12) / 2}
-                        y={Math.max(plotTop, yFor(avgValue) - 20) + 12.5}
-                        textAnchor="middle"
-                      >
-                        {avgLabel}
-                      </text>
-                    </g>
-                  )}
                 </g>
               )}
 
