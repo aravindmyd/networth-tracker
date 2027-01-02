@@ -206,6 +206,7 @@ _STRONG_DEBIT_RE = re.compile(
     r"|\bpaid\s+to\b"
     r"|\bpaid\s+(?:rs\.?|inr|₹)"
     r"|\bpurchase\s+of\b"
+    r"|\bpayment\s+to\b[^.!?\n]{1,60}?\b(?:is\s+approved|was\s+successful|completed)\b"
     r"|\bauto[\s-]*debited\b"
     r"|\bsent\s+(?:rs\.?|inr|₹)"
     r")",
@@ -223,7 +224,7 @@ _CREDIT_RE = re.compile(
 
 # Currency + Indian/Western comma-formatted amount.
 _AMOUNT_RE = re.compile(
-    r"(?:rs\.?|inr|₹)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)",
+    r"(?:rs\.?|inr|₹)\s*([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)",
     re.IGNORECASE,
 )
 

@@ -126,6 +126,24 @@ def test_security_messages_are_hard_dropped(subject: str, body: str):
             79900,
             "6543",
         ),
+        (
+            "alerts@hdfcbank.bank.in",
+            "You have done a UPI txn. Check details!",
+            "Transaction Details: Rs.3759.56 has been debited from your RuPay Credit Card (ending 4541) on 01-01-2027.",
+            "HDFC",
+            "debit",
+            375956,
+            "4541",
+        ),
+        (
+            "no-reply@amazonpay.in",
+            "Your payment of ₹ 3004.0 to Airtel Postpaid New was successful",
+            "Your payment to Airtel Postpaid New is Approved. Amount: ₹3004.0 Payment date: Friday, 01 January, 2027",
+            None,
+            "debit",
+            300400,
+            None,
+        ),
     ],
 )
 def test_indian_bank_regex_parsing(
@@ -135,7 +153,7 @@ def test_indian_bank_regex_parsing(
     expected_bank: str | None,
     expected_dir: str,
     expected_paise: int,
-    expected_hint: str,
+    expected_hint: str | None,
 ):
     parsed = parser.parse_transaction_message(sender=sender, subject=subject, body=body)
     assert parsed is not None
